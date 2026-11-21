@@ -11,9 +11,13 @@ namespace EpicLootProgressionFix
     // Her blast and bolt now grow with the staff in her hand: they deal BlastFactor and BoltFactor times their base damage,
     // multiplied by how far upgrades and damage enchantments have raised that staff's damage above its base. She blocks and
     // parries with the staff, her dodge is invulnerable for as long as a roll is, and she flies at half speed while casting.
+    // EpicLoot's blink replaces the roll entirely, so it trained no Dodge, and other players' games never saw her untouchable:
+    // their creatures' hits passed without a perfect dodge. A blink now trains Dodge as a roll does, shares its untouchable
+    // time with other games, and pays one perfect dodge per blink, as a roll pays one per roll.
     internal static class HexenFormCombat
     {
         internal const float BlastFactor = 3f, BoltFactor = 2.4f, DodgeInvulnerableSeconds = .5f, CastingFlightSpeed = .5f;
+        private static readonly AccessTools.FieldRef<Player, bool> BeenHitWhileDodging = AccessTools.FieldRefAccess<Player, bool>("m_beenHitWhileDodging");
         private static readonly AccessTools.FieldRef<HexenForm, Player> FormPlayer = AccessTools.FieldRefAccess<HexenForm, Player>("_player");
         private static readonly AccessTools.FieldRef<HexenForm, ItemDrop.ItemData> Blast = AccessTools.FieldRefAccess<HexenForm, ItemDrop.ItemData>("_blast");
         private static readonly AccessTools.FieldRef<HexenForm, ItemDrop.ItemData> Bolt = AccessTools.FieldRefAccess<HexenForm, ItemDrop.ItemData>("_bolt");
@@ -33,6 +37,7 @@ namespace EpicLootProgressionFix
             harmony.Patch(AccessTools.Method(typeof(Humanoid), "GetAttackSpeedFactorMovement"), postfix: new HarmonyMethod(self, nameof(FlyWhileCasting)));
             harmony.Patch(AccessTools.Method(typeof(HexenForm), "Dodge"), postfix: new HarmonyMethod(self, nameof(DodgeStarted)));
             harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.IsDodgeInvincible)), postfix: new HarmonyMethod(self, nameof(DodgeInvulnerable)));
+            harmony.Patch(AccessTools.Method(typeof(Player), "UpdateDodge"), prefix: new HarmonyMethod(self, nameof(RememberPerfectDodge)), postfix: new HarmonyMethod(self, nameof(ShareBlink)));
         }
 
         private static HexenForm ActiveForm(Character character) =>
@@ -84,14 +89,37 @@ namespace EpicLootProgressionFix
             if (player != Player.m_localPlayer || !(GameFields.CurrentAttack(player) is Attack attack)) return;
             var weapon = GameFields.AttackWeapon(attack);
             if (ReferenceEquals(attack, dodgeAttack)) return;
-            foreach (var dodge in Dodges) if (weapon == dodge(__instance)) { dodgeAttack = attack; dodgeStarted = Time.time; }
+            foreach (var dodge in Dodges)
+                if (weapon == dodge(__instance))
+                {
+                    dodgeAttack = attack; dodgeStarted = Time.time;
+                    BeenHitWhileDodging(player) = false;
+                    // The same Dodge training a roll's key press gives.
+                    player.GetSkills().RaiseSkill(Skills.SkillType.Dodge, .1f);
+                }
         }
 
-        // Hits are resolved by the player they land on, so the local witch's own dodge decides.
+        private static bool InBlink(Player player) =>
+            Time.time - dodgeStarted <= DodgeInvulnerableSeconds && ActiveForm(player) != null && player.InAttack();
+
+        // Your own game answers for your character; other games read what ShareBlink shares.
         private static void DodgeInvulnerable(Player __instance, ref bool __result)
         {
-            if (__result || __instance != Player.m_localPlayer || Time.time - dodgeStarted > DodgeInvulnerableSeconds) return;
-            __result = ActiveForm(__instance) != null && __instance.InAttack();
+            if (!__result && __instance == Player.m_localPlayer) __result = InBlink(__instance);
+        }
+
+        // The game clears a roll's perfect dodge whenever no roll is playing, which during a blink is every frame.
+        private static void RememberPerfectDodge(Player __instance, out bool __state) => __state = BeenHitWhileDodging(__instance);
+
+        // Another game's attack reads whether you are untouchable from your character's shared data, where the game writes only rolls.
+        private static void ShareBlink(Player __instance, bool __state)
+        {
+            if (__instance != Player.m_localPlayer) return;
+            if (__state && InBlink(__instance)) BeenHitWhileDodging(__instance) = true;
+            var view = GameFields.CharacterView(__instance);
+            var zdo = view ? view.GetZDO() : null;
+            bool untouchable = __instance.IsDodgeInvincible();
+            if (zdo != null && zdo.GetBool(ZDOVars.s_dodgeinv) != untouchable) zdo.Set(ZDOVars.s_dodgeinv, untouchable);
         }
     }
 }
