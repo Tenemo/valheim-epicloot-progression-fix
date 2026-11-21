@@ -191,7 +191,8 @@ namespace EpicLootProgressionFix
             var position = character.transform.position;
             // A tame looks through the lit fires a few times a second, not on every step, however many fires are loaded.
             var state = States.GetOrCreateValue(ai);
-            if (state.NearbyRead != hazardsRead && (Time.time >= state.NearbyAt || (position - state.NearbyFrom).sqrMagnitude > NearbyMoved * NearbyMoved))
+            // A tame that has moved further, also through a portal or a teleport, picks them again at once.
+            if ((position - state.NearbyFrom).sqrMagnitude > NearbyMoved * NearbyMoved || state.NearbyRead != hazardsRead && Time.time >= state.NearbyAt)
             {
                 state.NearbyRead = hazardsRead; state.NearbyAt = Time.time + NearbyRefresh; state.NearbyFrom = position;
                 state.Nearby.Clear();
@@ -353,14 +354,12 @@ namespace EpicLootProgressionFix
             movingTo = point;
         }
 
-        // Food in a fire, which a tame stopping at the edge couldn't reach to eat, isn't food for it: it would wait there for
-        // it and stop following. Its destination stops this far out, and the food lies this much further in.
+        // Food in or at a fire isn't food for a tame: its destination moves out from the fire, it stops within eating range of
+        // that spot instead of the food, and it would wait there for the food and stop following.
         internal static bool OutOfReach(MonsterAI ai, Vector3 food)
         {
             var state = Near(ai, GameFields.AiCharacter(ai));
-            if (state == null) return false;
-            float clearance = Clearance(state, food);
-            return clearance < DestinationClearance && DestinationClearance - clearance >= Mathf.Max(ai.m_consumeRange, .5f);
+            return state != null && Clearance(state, food) < DestinationClearance;
         }
 
         [HarmonyPatch(typeof(BaseAI), "MoveTo"), HarmonyFinalizer]
