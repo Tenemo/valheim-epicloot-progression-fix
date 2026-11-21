@@ -1,3 +1,11 @@
+# 1.37.0
+
+- Tames walk around lit campfires, hearths, bonfires and braziers instead of through them. They wait at the edge of a fire that you or their enemy stands in, and step out of one they end up in, without fleeing or losing their orders. Ridden and sitting tames still go where they are put.
+- A dungeon's banners, benches and stools no longer break and drop their materials the first time anyone enters it.
+- When StarLevelSystem hatches eggs by their quality, Hens' eggs are all alike again and stack together, and a Chicken hatches with the stars rolled for the spot, as a wild creature there gets. Hen eggs laid with stars since 1.36.0 lose their stars. Other eggs, such as an asksvin's, still hatch at the level of the parent that laid them.
+- Kilns, smelters, windmills, fires and other looping station sounds no longer go silent after a few work cycles, even right beside you.
+- The Jotun Witch's blink trains Dodge like a roll and counts as a perfect dodge against every creature, including those run by another player's game, paying one perfect dodge per blink.
+
 # 1.36.1
 
 - A Fylgja's Bond spirit left behind by a portal or dungeon door is followed at once by a fresh spirit at full health with its whole time, as before 1.36.0.
