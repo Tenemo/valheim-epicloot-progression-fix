@@ -297,14 +297,15 @@ namespace EpicLootProgressionFix
         // turns along its way, so its whole turning circle keeps clear: a lox's head swings round as far as its length.
         private static bool Blocked(State state, Vector3 position, Vector3 direction, float distance, out int nearest)
         {
-            float limit = Limit(state, Clearance(state, position, out nearest));
+            float flat = Clearance(state, position, out nearest);
+            float limit = Limit(state, flat);
             // The way may climb or drop as it goes, as on a slope of up to 35 degrees; the same allowance along all of it keeps
             // clearance changing by at most the distance moved, so the way is clear for as far as the margin over the limit.
             float climb = Mathf.Min(distance, 1.5f) * .7f;
             float clearance = Clearance(state, position, out _, climb);
-            // A fire just above or below counts only with the climb; a way that comes no closer to it than the tame already
-            // is stays open, so a tame on a terrace beside a fire can always walk away from it.
-            limit = Mathf.Min(limit, clearance - .01f);
+            // A fire just above or below, nearer only with the climb counted: a way that comes no closer to it than the tame
+            // already is stays open, so a tame on a floor beside or above a fire can always walk away from it.
+            if (clearance < flat - .01f) limit = Mathf.Min(limit, clearance - .01f);
             for (float travelled = 0f; travelled < distance; )
             {
                 travelled = Mathf.Min(distance, travelled + Mathf.Max(clearance - limit, SampleStep));
