@@ -54,7 +54,7 @@ namespace EpicLootProgressionFix
                     for (int index = 1; index < Candidates.Count; index++)
                         if (Distances[index] < Distances[nearest]) nearest = index;
                     var item = Candidates[nearest];
-                    if (HavePath(__instance, item.transform.position)) { __result = item; break; }
+                    if (HavePath(__instance, item.transform.position) && !TamedFireAvoidance.OutOfReach(__instance, item.transform.position)) { __result = item; break; }
                     Candidates.RemoveAt(nearest); Distances.RemoveAt(nearest);
                 }
                 Candidates.Clear();

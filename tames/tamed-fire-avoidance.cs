@@ -46,17 +46,22 @@ namespace EpicLootProgressionFix
 
         private static readonly List<Hazard> Hazards = new List<Hazard>();
         // The fires near the creature a hook is working on, which every distance below reads.
-        private static readonly List<Hazard> Close = new List<Hazard>();
+        private static List<Hazard> Close = new List<Hazard>();
         private static float hazardsRead = float.NegativeInfinity;
+        // Each tame's nearby fires are picked again from the lit ones this often, or once it has moved this far; the extra
+        // reach covers the way it moves in between.
+        private const float NearbyRefresh = .25f, NearbyMoved = 2f;
 
         private sealed class State
         {
-            internal float Radius, Bottom, Top, CheckAt, SideUntil, ExitCheckAt, ExitClearance, PartsAt, Seen = float.NegativeInfinity, Floor = float.NegativeInfinity;
+            internal float Radius, Bottom, Top, CheckAt, SideUntil, ExitCheckAt, ExitClearance, PartsAt, Seen = float.NegativeInfinity, Floor = float.NegativeInfinity,
+                NearbyAt = float.NegativeInfinity, NearbyRead = float.NegativeInfinity;
             internal int Side;
             internal bool Tame, Escaping;
-            internal Vector3 Exit, Scale;
+            internal Vector3 Exit, Scale, NearbyFrom;
             // The solid parts a fire can touch.
             internal readonly List<Collider> Parts = new List<Collider>();
+            internal readonly List<Hazard> Nearby = new List<Hazard>();
         }
         private static readonly ConditionalWeakTable<BaseAI, State> States = new ConditionalWeakTable<BaseAI, State>();
 
@@ -165,9 +170,13 @@ namespace EpicLootProgressionFix
         private static State Near(BaseAI ai, Character character)
         {
             // One AI step asks this from several hooks; the answer holds for the step.
-            if (ai == lastAi && Time.time == lastAt) return lastState;
-            lastAi = ai; lastAt = Time.time;
-            return lastState = Find(ai, character);
+            if (ai != lastAi || Time.time != lastAt)
+            {
+                lastAi = ai; lastAt = Time.time;
+                lastState = Find(ai, character);
+            }
+            if (lastState != null) Close = lastState.Nearby;
+            return lastState;
         }
 
         [ThreadStatic] private static BaseAI lastAi;
@@ -180,15 +189,20 @@ namespace EpicLootProgressionFix
             ReadHazards();
             if (Hazards.Count == 0) return null;
             var position = character.transform.position;
-            Close.Clear();
-            foreach (var hazard in Hazards)
-            {
-                float reach = hazard.Extent + NearDistance;
-                float x = position.x - hazard.Center.x, z = position.z - hazard.Center.z;
-                if (x * x + z * z < reach * reach) Close.Add(hazard);
-            }
-            if (Close.Count == 0 || !character.IsOwner() || character.IsDead() || character.HaveRider() || character.IsFlying() || character.IsSwimming() || ai.IsSleeping()) return null;
+            // A tame looks through the lit fires a few times a second, not on every step, however many fires are loaded.
             var state = States.GetOrCreateValue(ai);
+            if (state.NearbyRead != hazardsRead && (Time.time >= state.NearbyAt || (position - state.NearbyFrom).sqrMagnitude > NearbyMoved * NearbyMoved))
+            {
+                state.NearbyRead = hazardsRead; state.NearbyAt = Time.time + NearbyRefresh; state.NearbyFrom = position;
+                state.Nearby.Clear();
+                foreach (var hazard in Hazards)
+                {
+                    float reach = hazard.Extent + NearDistance + NearbyMoved;
+                    float x = position.x - hazard.Center.x, z = position.z - hazard.Center.z;
+                    if (x * x + z * z < reach * reach) state.Nearby.Add(hazard);
+                }
+            }
+            if (state.Nearby.Count == 0 || !character.IsOwner() || character.IsDead() || character.HaveRider() || character.IsFlying() || character.IsSwimming() || ai.IsSleeping()) return null;
             // A step out stops while the tame is away from fires, ridden, swimming or asleep.
             if (Time.time - state.Seen > .5f) { state.Escaping = false; state.Exit = Vector3.zero; state.Floor = float.NegativeInfinity; }
             state.Seen = Time.time;
@@ -288,6 +302,9 @@ namespace EpicLootProgressionFix
             // clearance changing by at most the distance moved, so the way is clear for as far as the margin over the limit.
             float climb = Mathf.Min(distance, 1.5f) * .7f;
             float clearance = Clearance(state, position, out _, climb);
+            // A fire just above or below counts only with the climb; a way that comes no closer to it than the tame already
+            // is stays open, so a tame on a terrace beside a fire can always walk away from it.
+            limit = Mathf.Min(limit, clearance - .01f);
             for (float travelled = 0f; travelled < distance; )
             {
                 travelled = Mathf.Min(distance, travelled + Mathf.Max(clearance - limit, SampleStep));
@@ -333,6 +350,16 @@ namespace EpicLootProgressionFix
                 }
             }
             movingTo = point;
+        }
+
+        // Food in a fire, which a tame stopping at the edge couldn't reach to eat, isn't food for it: it would wait there for
+        // it and stop following. Its destination stops this far out, and the food lies this much further in.
+        internal static bool OutOfReach(MonsterAI ai, Vector3 food)
+        {
+            var state = Near(ai, GameFields.AiCharacter(ai));
+            if (state == null) return false;
+            float clearance = Clearance(state, food);
+            return clearance < DestinationClearance && DestinationClearance - clearance >= Mathf.Max(ai.m_consumeRange, .5f);
         }
 
         [HarmonyPatch(typeof(BaseAI), "MoveTo"), HarmonyFinalizer]
