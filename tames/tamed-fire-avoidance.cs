@@ -51,6 +51,10 @@ namespace EpicLootProgressionFix
         // Each tame's nearby fires are picked again from the lit ones this often, or once it has moved this far; the extra
         // reach covers the way it moves in between.
         private const float NearbyRefresh = .25f, NearbyMoved = 2f;
+        // The squares of the ground within a lit fire's reach, so a tame elsewhere is passed over at once, however many fires burn.
+        private const float CellSize = 32f;
+        private static readonly HashSet<long> FireCells = new HashSet<long>();
+        private static long Cell(int x, int z) => ((long)x << 32) | (uint)z;
 
         private sealed class State
         {
@@ -78,6 +82,7 @@ namespace EpicLootProgressionFix
             if (Time.time - hazardsRead < .25f) return;
             hazardsRead = Time.time;
             Hazards.Clear();
+            FireCells.Clear();
             foreach (var pair in BurningAreas)
             {
                 var area = pair.Value;
@@ -87,6 +92,10 @@ namespace EpicLootProgressionFix
                 var hazard = Shape(collider);
                 hazard.Area = collider;
                 Hazards.Add(hazard);
+                float reach = hazard.Extent + NearDistance + NearbyMoved;
+                for (int x = Mathf.FloorToInt((hazard.Center.x - reach) / CellSize); x <= Mathf.FloorToInt((hazard.Center.x + reach) / CellSize); x++)
+                    for (int z = Mathf.FloorToInt((hazard.Center.z - reach) / CellSize); z <= Mathf.FloorToInt((hazard.Center.z + reach) / CellSize); z++)
+                        FireCells.Add(Cell(x, z));
             }
         }
 
@@ -189,6 +198,7 @@ namespace EpicLootProgressionFix
             ReadHazards();
             if (Hazards.Count == 0) return null;
             var position = character.transform.position;
+            if (!FireCells.Contains(Cell(Mathf.FloorToInt(position.x / CellSize), Mathf.FloorToInt(position.z / CellSize)))) return null;
             // A tame looks through the lit fires a few times a second, not on every step, however many fires are loaded.
             var state = States.GetOrCreateValue(ai);
             // A tame that has moved further, also through a portal or a teleport, picks them again at once.
