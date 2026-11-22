@@ -59,14 +59,35 @@ namespace EpicLootProgressionFix
         private const long PreloadSeconds = 60;
         private static readonly Dictionary<Vector2s, List<SoftReference<GameObject>>> rebuildAssets = new Dictionary<Vector2s, List<SoftReference<GameObject>>>();
         private static readonly int RoomData = "roomData".GetStableHashCode();
+        private static readonly int ResetHash = ResetKey.GetStableHashCode();
+        private static readonly int OwnerHash = "SLS_LOC_OWNER".GetStableHashCode();
+        private static readonly int CreatorHash = "creator".GetStableHashCode();
+        private static readonly int ZoneControl = "_ZoneCtrl".GetStableHashCode();
+        private static readonly int TerrainCompiler = "_TerrainCompiler".GetStableHashCode();
+        // Surface sites, such as Charred fortresses, have no interior: the whole site above ground is rebuilt.
+        private static readonly Dictionary<Vector2s, float> heldUntil = new Dictionary<Vector2s, float>();
+        private static readonly Dictionary<ZDOID, float> surfaceRecheck = new Dictionary<ZDOID, float>();
+        // Whether a location type is a configured surface site, decided again on every sweep so a configuration change applies.
+        private static readonly Dictionary<int, bool> surfaceTypes = new Dictionary<int, bool>();
+        private static HashSet<int> baseBlockers;
+        // A held site's player base is looked for again once a minute, not on every sweep.
+        private const float HeldRecheck = 60f;
+        // Zones beyond a player's simulation distance that still count as near: the game's ghost zones around that distance,
+        // and the zones the site itself spans.
+        private const int NearMargin = 2;
+        private static bool creatingProxy;
+        private static ZDO createdProxy;
 
         private sealed class LocationShape
         {
-            internal bool Generator, Custom;
+            internal bool Generator, Custom, Surface;
             internal int GeneratorPrefab;
             internal Room.Theme Themes;
             internal Vector3 GeneratorLocal, GeneratorOriginal, InteriorOffset, ZoneSize;
             internal Vector3[] Views;
+            internal int[] ViewPrefabs;
+            // A surface site's farthest network object from its centre, across every random variant.
+            internal float Reach;
         }
 
         private sealed class RoomShape
@@ -79,6 +100,7 @@ namespace EpicLootProgressionFix
         {
             internal Vector2s Zone;
             internal Vector3 Entrance;
+            internal bool Surface;
             internal readonly List<ZDO> Created = new List<ZDO>();
             internal readonly List<ZNetView> Views = new List<ZNetView>();
         }
@@ -111,6 +133,8 @@ namespace EpicLootProgressionFix
                 throw new InvalidOperationException("StarLevelSystem's dungeon reset configuration changed.");
             harmony.Patch(AccessTools.Method(typeof(ZoneSystem), "SpawnLocation"), transpiler: new HarmonyMethod(typeof(DungeonInteriors), nameof(FilterExteriorSpawns)));
             harmony.Patch(AccessTools.Method(typeof(ZoneSystem), "CreateLocationProxy"), prefix: new HarmonyMethod(typeof(DungeonInteriors), nameof(KeepEntrance)));
+            harmony.Patch(AccessTools.Method(typeof(ZoneSystem), "CreateLocationProxy"), prefix: new HarmonyMethod(typeof(DungeonInteriors), nameof(NoteProxy)),
+                postfix: new HarmonyMethod(typeof(DungeonInteriors), nameof(StampProxy)));
             harmony.Patch(AccessTools.Method(typeof(ZDOMan), "CreateNewZDO", new[] { typeof(Vector3), typeof(int) }), postfix: new HarmonyMethod(typeof(DungeonInteriors), nameof(RecordCreated)));
             harmony.Patch(AccessTools.Method(typeof(ZNetView), "Awake"), postfix: new HarmonyMethod(typeof(DungeonInteriors), nameof(RecordView)));
             harmony.Patch(AccessTools.Method(typeof(ZNet), "Shutdown"), postfix: new HarmonyMethod(typeof(DungeonInteriors), nameof(ClearWorld)));
@@ -145,9 +169,11 @@ namespace EpicLootProgressionFix
         // destination or a custom occupancy report does not start the timer.
         private static void TrackEntry(ZDOID player, Vector3 position)
         {
-            if (!(position.y > InteriorHeight) || float.IsInfinity(position.y) || float.IsNaN(position.x) || float.IsInfinity(position.x) || float.IsNaN(position.z) || float.IsInfinity(position.z))
+            bool finite = !float.IsNaN(position.y) && !float.IsInfinity(position.y) && !float.IsNaN(position.x) && !float.IsInfinity(position.x) && !float.IsNaN(position.z) && !float.IsInfinity(position.z);
+            if (!(position.y > InteriorHeight) || !finite)
             {
                 playerDungeons.Remove(player); entrySeen.Remove(player); entryRecheck.Remove(player);
+                if (finite) TrackSurfaceEntry(player, position);
                 return;
             }
             if (playerDungeons.TryGetValue(player, out var known) && Inside(position, known) && interiorProxies.TryGetValue(known, out var identity))
@@ -200,6 +226,42 @@ namespace EpicLootProgressionFix
             playerDungeons[player] = dungeon;
         }
 
+        // Stepping onto a configured surface site, within its footprint, starts its week. Checked a few times a second per player.
+        private static void TrackSurfaceEntry(ZDOID player, Vector3 position)
+        {
+            if (surfaceRecheck.TryGetValue(player, out float recheck) && Time.realtimeSinceStartup < recheck) return;
+            surfaceRecheck[player] = Time.realtimeSinceStartup + EntryRecheck;
+            var center = ZoneSystem.GetZone(position);
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                {
+                    var zone = new Vector2s(center.x + x, center.y + z);
+                    if (failed.Contains(zone) || !GeneratedZones(ZoneSystem.instance).Contains(zone) || !Locations(ZoneSystem.instance).TryGetValue(zone, out var instance) ||
+                        instance.m_location == null || Utils.DistanceXZ(position, instance.m_position) > instance.m_location.m_exteriorRadius + 64f) continue;
+                    if (ConfiguredEntry(instance) == null) continue;
+                    var location = instance.m_location;
+                    // The prefab loads in the background; the next check after it is in decides.
+                    if (!Loaded(location.Hash, location.m_prefab, locationShapes, loadingLocations, TakeLocation) || !locationShapes[location.Hash].Surface) continue;
+                    var proxy = Entrance(zone, location.Hash);
+                    if (proxy == null || !InFootprint(position, proxy.GetPosition(), Footprint(location, locationShapes[location.Hash]))) continue;
+                    DungeonResetTimers.Start(proxy, Now);
+                }
+        }
+
+        // A surface site's footprint reaches its own exterior radius, or its farthest object if that lies beyond.
+        private static float Footprint(ZoneSystem.ZoneLocation location, LocationShape shape) => Mathf.Max(location.m_exteriorRadius, shape.Reach + 1f);
+        private static bool InFootprint(Vector3 position, Vector3 center, float radius) => position.y <= InteriorHeight && Utils.DistanceXZ(position, center) <= radius;
+
+        // Only a configured site never rebuilt here, from before this support, is due without an entry. New sites are stamped when placed.
+        private static bool SurfaceType(ZoneSystem.LocationInstance instance)
+        {
+            int hash = instance.m_location.Hash;
+            if (surfaceTypes.TryGetValue(hash, out bool known)) return known;
+            if (ConfiguredEntry(instance) == null) return surfaceTypes[hash] = false;
+            if (!Loaded(hash, instance.m_location.m_prefab, locationShapes, loadingLocations, TakeLocation)) return false;
+            return surfaceTypes[hash] = locationShapes[hash].Surface;
+        }
+
         private static ZDO Entrance(Vector2s zone, int location)
         {
             if (entrances.TryGetValue(zone, out var known) && ZDOMan.instance.GetZDO(known) is ZDO cached && cached.IsValid() && cached.GetInt(ZDOVars.s_location) == location)
@@ -225,6 +287,7 @@ namespace EpicLootProgressionFix
         {
             if (ZNet.instance == null || !ZNet.instance.IsServer() || ZoneSystem.instance == null || ZDOMan.instance == null) yield break;
             var config = captureConfig.Invoke(null, null);
+            surfaceTypes.Clear();
             // The world's locations are copied into a list kept between sweeps instead of a new array each second.
             var snapshot = sweepBuffer ?? new List<KeyValuePair<Vector2s, ZoneSystem.LocationInstance>>();
             sweepBuffer = null;
@@ -263,11 +326,15 @@ namespace EpicLootProgressionFix
             if (!Enabled || ZNet.instance == null || !ZNet.instance.IsServer()) return "disabled";
             if (!Locations(ZoneSystem.instance).TryGetValue(zone, out var instance) || instance.m_location == null) return "no location";
             var proxy = Entrance(zone, instance.m_location.Hash);
-            // Almost no location has an armed timer: the sweep passes those on the timer alone, before the configuration.
-            if (background && (proxy == null || DungeonResetTimers.Read(proxy) <= 0)) return "not entered";
+            // Almost no location has an armed timer: the sweep passes those on the timer alone, before the configuration, apart
+            // from surface sites never rebuilt here.
+            if (background && (proxy == null || DungeonResetTimers.Read(proxy) <= 0 && (proxy.GetLong(ResetHash) != 0 || !SurfaceType(instance)))) return "not entered";
             object entry = ConfiguredEntry(instance);
             if (entry == null) return "not a configured dungeon";
             if (proxy == null) return "no entrance";
+            var shape = ShapeOf(instance.m_location, background);
+            if (shape == null) return "loading";
+            if (shape.Surface) return RegenerateSurface(zone, proxy, instance.m_location, shape, entry, config, background);
             long previous = DungeonResetTimers.Read(proxy);
             if (previous <= 0) return "not entered";
             config = config ?? captureConfig.Invoke(null, null);
@@ -302,6 +369,92 @@ namespace EpicLootProgressionFix
             failed.Remove(zone);
             logger.LogInfo($"Interior reset {instance.m_location.m_prefabName} at {zone.x},{zone.y}: restored {restored} objects; exterior preserved.");
             return "reset";
+        }
+
+        private static LocationShape ShapeOf(ZoneSystem.ZoneLocation location, bool background)
+        {
+            if (!background) return Shape(location.Hash, location.m_prefab, locationShapes, TakeLocation);
+            return Loaded(location.Hash, location.m_prefab, locationShapes, loadingLocations, TakeLocation) ? locationShapes[location.Hash] : null;
+        }
+
+        // A surface site resets a week after its first entry, or once if it was never rebuilt here, while no player is near enough
+        // to have it loaded and no player's crafting station, bed, campfire or hearth stands in it. A reset removes everything
+        // inside except players, graves and tames, puts the site back as generated and levels the ground players changed inside it.
+        private static string RegenerateSurface(Vector2s zone, ZDO proxy, ZoneSystem.ZoneLocation location, LocationShape shape, object entry, object config, bool background)
+        {
+            long previous = DungeonResetTimers.Read(proxy);
+            bool first = proxy.GetLong(ResetHash) == 0;
+            if (previous <= 0 && !first) return "not entered";
+            config = config ?? captureConfig.Invoke(null, null);
+            float rate = (float)rateFor.Invoke(null, new[] { (object)zone, config });
+            bool due = first ? rate > 0 : (bool)entryIsDue.Invoke(entry, new object[] { previous, Now, rate });
+            if (!due)
+            {
+                if (!background || !(bool)entryIsDue.Invoke(entry, new object[] { previous, Now + PreloadSeconds, rate })) ReleaseRebuild(zone);
+                else RebuildLoaded(zone, location);
+                return "not due";
+            }
+            if (DungeonOccupancy.PlayerNear(zone, NearMargin))
+            {
+                ReleaseRebuild(zone);
+                if (occupied.Add(zone)) logger.LogInfo($"Surface reset {location.m_prefabName} at {zone.x},{zone.y} is due; waiting until no player is nearby.");
+                return "occupied";
+            }
+            occupied.Remove(zone);
+            if (background && heldUntil.TryGetValue(zone, out float until) && Time.realtimeSinceStartup < until) return "held";
+            var center = proxy.GetPosition();
+            float radius = Footprint(location, shape);
+            var blocker = PlayerBase(zone, center, radius);
+            if (blocker != null)
+            {
+                ReleaseRebuild(zone);
+                if (!heldUntil.ContainsKey(zone))
+                    logger.LogInfo($"Surface reset {location.m_prefabName} at {zone.x},{zone.y} is due; held while a player's {ZNetScene.instance.GetPrefab(blocker.GetPrefab())?.name} stands inside at {blocker.GetPosition()}.");
+                heldUntil[zone] = Time.realtimeSinceStartup + HeldRecheck;
+                return "held";
+            }
+            heldUntil.Remove(zone);
+            if (background && !RebuildLoaded(zone, location)) return "loading";
+            int restored, removed, terrain;
+            try { restored = RebuildSurface(zone, proxy, location, shape, radius, out removed, out terrain); }
+            finally { ReleaseRebuild(zone); }
+            proxy.SetOwner(ZDOMan.GetSessionID());
+            proxy.Set(ResetKey, Now);
+            proxy.Set("SLS_LOC_RESET", proxy.GetLong(ResetKey));
+            proxy.Set(DungeonResetTimers.TimerKey, 0L);
+            failed.Remove(zone);
+            logger.LogInfo($"Surface reset {location.m_prefabName} at {zone.x},{zone.y}: removed {removed} objects, levelled {terrain} terrain points and restored {restored} objects" +
+                (first ? ", its first reset." : "."));
+            return "reset";
+        }
+
+        // A player-built crafting station, bed, campfire or hearth inside a surface site holds its reset.
+        private static ZDO PlayerBase(Vector2s zone, Vector3 center, float radius)
+        {
+            var blockers = BaseBlockers();
+            var nearby = new List<ZDO>();
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++) findObjects(new Vector2s(zone.x + x, zone.y + z), nearby);
+            return nearby.FirstOrDefault(value => value != null && value.IsValid() && blockers.Contains(value.GetPrefab()) && value.GetLong(CreatorHash) != 0 &&
+                InFootprint(value.GetPosition(), center, radius));
+        }
+
+        // Every buildable bed and crafting station, the enchanting table, and the campfires and hearth by the names players see.
+        // Braziers, torches and station upgrades don't count.
+        private static readonly HashSet<string> CampfireNames = new HashSet<string> { "$piece_firepit", "$piece_hearth", "$piece_bonfire", "$piece_firepit_iron" };
+        internal static HashSet<int> BaseBlockers()
+        {
+            if (baseBlockers != null) return baseBlockers;
+            var found = new HashSet<int>();
+            foreach (var prefab in ZNetScene.instance.m_prefabs)
+            {
+                var piece = prefab != null ? prefab.GetComponent<Piece>() : null;
+                if (piece == null) continue;
+                if (prefab.GetComponent<Bed>() != null || prefab.GetComponent<CraftingStation>() != null || prefab.GetComponent<EpicLoot_UnityLib.EnchantingTable>() != null ||
+                    prefab.GetComponent<Fireplace>() != null && CampfireNames.Contains(piece.m_name))
+                    found.Add(prefab.name.GetStableHashCode());
+            }
+            return baseBlockers = found;
         }
 
         // The game's generator loads every enabled room of its dungeon's themes.
@@ -412,7 +565,15 @@ namespace EpicLootProgressionFix
             var component = prefab.GetComponent<Location>();
             var generator = component.m_generator != null ? component.m_generator : prefab.GetComponentInChildren<DungeonGenerator>(true);
             if (generator == null)
-                return new LocationShape { Views = prefab.GetComponentsInChildren<ZNetView>(true).Select(view => prefab.transform.InverseTransformPoint(view.transform.position)).ToArray() };
+            {
+                var views = prefab.GetComponentsInChildren<ZNetView>(true);
+                var local = views.Select(view => prefab.transform.InverseTransformPoint(view.transform.position)).ToArray();
+                // Interior objects stand thousands of metres above their entrance; a site with none is rebuilt as a whole.
+                bool surface = local.Length > 0 && local.All(point => point.y < 1000f);
+                return new LocationShape { Views = local, Surface = surface,
+                    ViewPrefabs = views.Select(view => Utils.GetPrefabName(view.gameObject).GetStableHashCode()).ToArray(),
+                    Reach = local.Length == 0 ? 0 : local.Max(point => new Vector2(point.x, point.z).magnitude) };
+            }
             bool custom = component.m_useCustomInteriorTransform && component.m_generator != null && component.m_interiorTransform != null;
             return new LocationShape { Generator = true, Custom = custom, GeneratorPrefab = generator.name.GetStableHashCode(), Themes = generator.m_themes,
                 GeneratorLocal = prefab.transform.InverseTransformPoint(generator.transform.position), GeneratorOriginal = generator.transform.localPosition,
@@ -562,6 +723,193 @@ namespace EpicLootProgressionFix
             }
         }
 
+        // Inside the footprint everything goes except players, graves, tames, the location's record, the zone records and the ground
+        // and scenery the world generated, which is no player's and not the site's. The site's creatures go wherever they are.
+        private static int RebuildSurface(Vector2s zone, ZDO proxy, ZoneSystem.ZoneLocation location, LocationShape shape, float radius, out int removed, out int terrain)
+        {
+            if (operation != null) throw new InvalidOperationException("A dungeon rebuild is already running.");
+            var center = proxy.GetPosition();
+            var rotation = RegenerationRotation(proxy);
+            long owner = OwnerKey(zone);
+            var nearby = new List<ZDO>();
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++) findObjects(new Vector2s(zone.x + x, zone.y + z), nearby);
+            nearby = nearby.Where(value => value != null && value.IsValid()).Distinct().ToList();
+            // Every object the site's prefab can place, across all random variants, by prefab and position.
+            var slots = new HashSet<(int, int, int, int)>();
+            for (int index = 0; index < shape.Views.Length; index++) slots.Add(Cell(shape.ViewPrefabs[index], center + rotation * shape.Views[index]));
+            bool SiteObject(ZDO value) => value.GetLong(OwnerHash, long.MinValue) == owner || Near(slots, value.GetPrefab(), value.GetPosition());
+            var doomed = new HashSet<ZDO>();
+            var siteObjects = new HashSet<(int, int, int, int)>();
+            foreach (var value in nearby)
+            {
+                if (value.m_uid == proxy.m_uid || value.GetPrefab() == ZoneControl || value.GetPrefab() == TerrainCompiler) continue;
+                bool inside = InFootprint(value.GetPosition(), center, radius);
+                var prefab = ZNetScene.instance.GetPrefab(value.GetPrefab());
+                bool built = value.GetLong(CreatorHash) != 0;
+                if (prefab == null)
+                {
+                    if (inside && !built)
+                        throw new InvalidOperationException($"Object {value.m_uid} at {value.GetPosition()} has prefab hash {value.GetPrefab()}, which no installed mod registers; its site was left unchanged.");
+                    if (inside) doomed.Add(value);
+                    continue;
+                }
+                if (prefab.GetComponent<Player>() != null || prefab.GetComponent<TombStone>() != null || Tamed(value)) continue;
+                bool creature = prefab.GetComponent<Character>() != null;
+                bool site = SiteObject(value);
+                if (inside && site) siteObjects.Add(Cell(value.GetPrefab(), value.GetPosition()));
+                if (inside && (site || built || creature || prefab.GetComponent<ItemDrop>() != null || prefab.GetComponent<TerrainModifier>() != null) ||
+                    creature && InFootprint(value.GetVec3(ZDOVars.s_spawnPoint, value.GetPosition()), center, radius))
+                    doomed.Add(value);
+            }
+            // The creatures and ballistas the site's spawners keep track of, wherever they went.
+            foreach (var spawner in doomed.ToArray())
+            {
+                if (spawner.GetConnectionType() != ZDOExtraData.ConnectionType.Spawned) continue;
+                var spawned = ZDOMan.instance.GetZDO(spawner.GetConnectionZDOID(ZDOExtraData.ConnectionType.Spawned));
+                if (spawned == null || !spawned.IsValid() || Tamed(spawned) || ZNetScene.instance.GetPrefab(spawned.GetPrefab()) is GameObject kind && kind.GetComponent<Player>() != null) continue;
+                doomed.Add(spawned);
+            }
+            var current = new Operation { Zone = zone, Entrance = center, Surface = true };
+            var ghosts = new List<GameObject>();
+            var random = UnityEngine.Random.state;
+            location.m_prefab.Load();
+            var prefabAsset = location.m_prefab.Asset;
+            var originalPosition = prefabAsset.transform.position;
+            var originalRotation = prefabAsset.transform.rotation;
+            bool committed = false;
+            try
+            {
+                operation = current;
+                int seed = WorldGenerator.instance.GetSeed() + zone.x * 4271 + zone.y * 9187;
+                Spawn(ZoneSystem.instance, location, seed, center, rotation, ZoneSystem.SpawnMode.Ghost, ghosts, false);
+                if (current.Created.Count == 0) throw new InvalidOperationException("Site generation produced nothing.");
+                var outside = current.Created.FirstOrDefault(zdo => !InFootprint(zdo.GetPosition(), center, radius));
+                if (outside != null)
+                    throw new InvalidOperationException($"Site generation crossed its footprint: {ZNetScene.instance.GetPrefab(outside.GetPrefab())?.name} at {outside.GetPosition()}, radius {radius} around {center}.");
+                // A wrong position or rotation would place a second site over the first: most of the fresh site must stand where the saved one does.
+                int matched = current.Created.Count(zdo => Near(siteObjects, zdo.GetPrefab(), zdo.GetPosition()));
+                if (matched * 2 < current.Created.Count)
+                    throw new InvalidOperationException($"Only {matched} of {current.Created.Count} regenerated objects match the saved site; it was left unchanged.");
+                foreach (var previous in doomed) destroy(previous);
+                removed = doomed.Count;
+                terrain = ResetTerrain(zone, center, radius);
+                committed = true;
+                return current.Created.Count;
+            }
+            finally
+            {
+                operation = null;
+                ZNetView.FinishGhostInit();
+                foreach (var view in current.Views)
+                {
+                    if (view == null) continue;
+                    view.ResetZDO();
+                    UnityEngine.Object.DestroyImmediate(view.gameObject);
+                }
+                foreach (var ghost in ghosts) if (ghost != null) UnityEngine.Object.DestroyImmediate(ghost);
+                if (!committed) foreach (var created in current.Created) if (created.IsValid()) destroy(created);
+                prefabAsset.transform.SetPositionAndRotation(originalPosition, originalRotation);
+                foreach (var spawn in prefabAsset.GetComponentsInChildren<RandomSpawn>(true)) spawn.Reset();
+                foreach (var choice in prefabAsset.GetComponentsInChildren<RandomObject>(true)) choice.Reset();
+                location.m_prefab.Release();
+                UnityEngine.Random.state = random;
+            }
+        }
+
+        private static bool Tamed(ZDO value) => value.GetBool(ZDOVars.s_tamed) || value.GetFloat(ZDOVars.s_tameTimeLeft) > 0f;
+
+        // Positions match within 5 cm: a 5 cm grid, searched with its neighbours.
+        private static (int, int, int, int) Cell(int prefab, Vector3 position) =>
+            (prefab, Mathf.RoundToInt(position.x * 20f), Mathf.RoundToInt(position.y * 20f), Mathf.RoundToInt(position.z * 20f));
+
+        private static bool Near(HashSet<(int, int, int, int)> cells, int prefab, Vector3 position)
+        {
+            var (_, x, y, z) = Cell(prefab, position);
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (cells.Contains((prefab, x + dx, y + dy, z + dz))) return true;
+            return false;
+        }
+
+        // Ground players dug, raised or painted inside the footprint returns to the generated terrain. Each zone keeps its edits in its
+        // terrain record; the record is rewritten as the game writes it, so it loads like any other edit.
+        private static int ResetTerrain(Vector2s zone, Vector3 center, float radius)
+        {
+            int changed = 0;
+            var records = new List<ZDO>();
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++) findObjects(new Vector2s(zone.x + x, zone.y + z), records);
+            foreach (var record in records.Where(value => value != null && value.IsValid() && value.GetPrefab() == TerrainCompiler).Distinct())
+            {
+                var bytes = record.GetByteArray(ZDOVars.s_TCData);
+                if (bytes == null) continue;
+                var data = new ZPackage(Utils.Decompress(bytes));
+                int version = data.ReadInt(), operations = data.ReadInt();
+                var lastPoint = data.ReadVector3();
+                float lastRadius = data.ReadSingle();
+                int count = data.ReadInt();
+                int pitch = Mathf.RoundToInt(Mathf.Sqrt(count));
+                if (pitch * pitch != count || pitch < 2) throw new InvalidOperationException($"The terrain record at {record.GetPosition()} has an unexpected size, {count}.");
+                int width = pitch - 1;
+                var height = new bool[count];
+                var level = new float[count];
+                var smooth = new float[count];
+                for (int index = 0; index < count; index++)
+                {
+                    height[index] = data.ReadBool();
+                    if (height[index]) { level[index] = data.ReadSingle(); smooth[index] = data.ReadSingle(); }
+                }
+                int paintCount = data.ReadInt();
+                var paint = new bool[paintCount];
+                var colors = new Color[paintCount];
+                for (int index = 0; index < paintCount; index++)
+                {
+                    paint[index] = data.ReadBool();
+                    if (paint[index]) colors[index] = new Color(data.ReadSingle(), data.ReadSingle(), data.ReadSingle(), data.ReadSingle());
+                }
+                // The game's own vertex lookups: heights centre on the zone, paint on its mask, both 1 m apart in a 64 m zone.
+                float scale = ZoneSystem.c_ZoneSize / width;
+                var offset = center - record.GetPosition();
+                int heightX = Mathf.FloorToInt(offset.x / scale + .5f) + width / 2, heightY = Mathf.FloorToInt(offset.z / scale + .5f) + width / 2;
+                int maskX = Mathf.FloorToInt(offset.x / scale + .5f + (width + 1) / 2), maskY = Mathf.FloorToInt(offset.z / scale + .5f + (width + 1) / 2);
+                float reach = radius / scale * (radius / scale);
+                int before = changed;
+                for (int row = 0; row < pitch; row++)
+                    for (int column = 0; column < pitch; column++)
+                    {
+                        int index = row * pitch + column;
+                        if (height[index] && (heightX - column) * (heightX - column) + (heightY - row) * (heightY - row) <= reach)
+                        { height[index] = false; level[index] = 0; smooth[index] = 0; changed++; }
+                        // A record from before the game's current paint layout keeps its paint; its heights still reset.
+                        if (paintCount == count && paint[index] && (maskX - column) * (maskX - column) + (maskY - row) * (maskY - row) <= reach)
+                        { paint[index] = false; changed++; }
+                    }
+                if (changed == before) continue;
+                var package = new ZPackage();
+                package.Write(version);
+                package.Write(operations + 1);
+                package.Write(center);
+                package.Write(radius);
+                package.Write(count);
+                for (int index = 0; index < count; index++)
+                {
+                    package.Write(height[index]);
+                    if (height[index]) { package.Write(level[index]); package.Write(smooth[index]); }
+                }
+                package.Write(paintCount);
+                for (int index = 0; index < paintCount; index++)
+                {
+                    package.Write(paint[index]);
+                    if (paint[index]) { package.Write(colors[index].r); package.Write(colors[index].g); package.Write(colors[index].b); package.Write(colors[index].a); }
+                }
+                record.SetOwner(ZDOMan.GetSessionID());
+                record.Set(ZDOVars.s_TCData, Utils.Compress(package.GetArray()));
+            }
+            return changed;
+        }
+
         private static bool Preserve(ZDO zdo)
         {
             var prefab = ZNetScene.instance.GetPrefab(zdo.GetPrefab());
@@ -601,11 +949,19 @@ namespace EpicLootProgressionFix
                 AccessTools.Method(typeof(DungeonInteriors), nameof(SpawnInteriorView)), 1,
                 "Valheim's location spawn loop changed; expected one network-object filter.");
 
-        private static bool SpawnInteriorView(GameObject prefab) => prefab.activeSelf && (operation == null || prefab.transform.position.y + operation.Entrance.y > InteriorHeight);
+        private static bool SpawnInteriorView(GameObject prefab) => prefab.activeSelf && (operation == null || operation.Surface || prefab.transform.position.y + operation.Entrance.y > InteriorHeight);
         private static bool KeepEntrance() => operation == null;
+        // A location placed from now on is stamped as reset when it is generated, so only sites from before surface resets get a first one.
+        private static void NoteProxy() { creatingProxy = operation == null; createdProxy = null; }
+        private static void StampProxy()
+        {
+            if (creatingProxy && createdProxy != null && createdProxy.IsValid() && createdProxy.GetLong(ResetHash) == 0) createdProxy.Set(ResetKey, Now);
+            creatingProxy = false; createdProxy = null;
+        }
         private static long OwnerKey(Vector2s zone) => unchecked((long)(((ulong)(uint)(int)zone.x << 32) | (uint)(int)zone.y));
         private static void RecordCreated(ZDO __result)
         {
+            if (creatingProxy && __result != null && createdProxy == null) createdProxy = __result;
             if (operation == null || __result == null) return;
             __result.Set("SLS_LOC_OWNER", OwnerKey(operation.Zone));
             operation.Created.Add(__result);
@@ -614,6 +970,7 @@ namespace EpicLootProgressionFix
         private static void ClearWorld()
         {
             occupied.Clear(); failed.Clear(); interiors.Clear(); interiorProxies.Clear(); playerDungeons.Clear(); entrySeen.Clear(); entrances.Clear(); entryRecheck.Clear();
+            heldUntil.Clear(); surfaceRecheck.Clear(); surfaceTypes.Clear(); baseBlockers = null; creatingProxy = false; createdProxy = null;
             running = false; nextSweep = 0; DungeonOccupancy.Clear();
             foreach (var pending in loadingLocations.Values.Concat(loadingRooms.Values).Concat(rebuildAssets.Values.SelectMany(held => held))) pending.Release();
             loadingLocations.Clear(); loadingRooms.Clear(); rebuildAssets.Clear();

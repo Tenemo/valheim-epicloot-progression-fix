@@ -62,7 +62,7 @@ namespace EpicLootProgressionFix
             ItemActivityEnabled = Config.Bind("Private item activity", "Enabled", true,
                 Synced("Privately record item pickups, transfers, crafting, purchases and enchanting on the dedicated server. Requires ServerCharacters."));
             DungeonInteriorResets = Config.Bind("Dungeons", "Interior-only resets", true,
-                Synced("Reset configured dungeon interiors only. Timers start on first entry; occupied interiors wait until players leave."));
+                Synced("Reset configured dungeon interiors and Charred fortresses a week after first entry, once no player is inside or nearby. A dungeon keeps your belongings and builds; a fortress removes everything built or left inside except graves and tames, unless a crafting station, bed, campfire or hearth stands in it."));
             CharacterCheckpointMinutes = Config.Bind("Characters", "Checkpoint interval minutes", 0,
                 new ConfigDescription("Dedicated server: minutes between periodic character saves. 0 disables periodic saves.",
                     new AcceptableValueRange<int>(0, 60)));

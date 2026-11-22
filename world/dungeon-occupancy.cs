@@ -84,8 +84,9 @@ namespace EpicLootProgressionFix
         private static void Entering(Player __instance, Vector3 pos, bool __result)
         {
             if (!DungeonInteriors.Enabled || __instance != Player.m_localPlayer || !__result) return;
-            // Reserve the destination before the teleport animation starts. Keep the old interior occupied during an exit.
-            destination = pos.y > DungeonInteriors.InteriorHeight ? pos : (Vector3?)null;
+            // Reserve the destination before the teleport animation starts, also on the surface, where it keeps a site near the arrival
+            // from resetting. Keep the old interior occupied during an exit.
+            destination = pos;
             Report(__instance.transform.position);
         }
 
@@ -132,6 +133,31 @@ namespace EpicLootProgressionFix
                 else if (DungeonInteriors.Inside(peer.m_refPos, zone)) return true;
             }
             foreach (var disconnected in new List<ZRpc>(positions.Keys)) if (!connected.Contains(disconnected)) positions.Remove(disconnected);
+            return false;
+        }
+
+        // Whether a player is near enough to have the zone loaded or simulated: within their simulation distance, counted in zones,
+        // plus the margin. Joining players count, and so do positions players reported and teleport destinations.
+        internal static bool PlayerNear(Vector2s zone, int margin)
+        {
+            var current = ZNet.instance;
+            if (current == null) return false;
+            int synced = current.GetSyncedSimulationDistance().TotalSimulationDistance;
+            bool Near(Vector3 position, int reach)
+            {
+                var other = ZoneSystem.GetZone(position);
+                return Math.Abs(other.x - zone.x) <= reach && Math.Abs(other.y - zone.y) <= reach;
+            }
+            var host = Player.m_localPlayer;
+            if (host != null && (Near(host.transform.position, synced + margin) || destination.HasValue && Near(destination.Value, synced + margin))) return true;
+            foreach (var peer in current.GetPeers())
+            {
+                int reach = Math.Max(peer.m_simulationDistance.TotalSimulationDistance, synced) + margin;
+                if (Near(peer.m_refPos, reach)) return true;
+                var character = ZDOMan.instance?.GetZDO(peer.m_characterID);
+                if (character != null && Near(character.GetPosition(), reach)) return true;
+                if (positions.TryGetValue(peer.m_rpc, out var reported) && (Near(reported.Position, reach) || Near(reported.Destination, reach))) return true;
+            }
             return false;
         }
 
