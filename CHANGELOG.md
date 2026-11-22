@@ -1,3 +1,10 @@
+# 1.38.0
+
+- When enchanted loot drops only as gear you have crafted, each drop picks among the crafted gear of its kind at their usual odds relative to each other. Before, a drop that rolled uncrafted gear became the same land's fallback item, so a player missing both Mistlands trinkets and the Feather cape got a Wisplight from about 40% of Ashlands drops.
+- The Meteor waits, fully charged, for your next hit when the attack that fills it kills the target, also when a later arrow or bolt of the same shot kills it or the creature is run by another player's game. A shot that leaves its target alive calls the meteor once all of its projectiles have landed.
+- When every spot in a land's bounty distance is taken by open bounties and treasure, new bounties and treasure maps spread over the least crowded places instead of all going to the same spot.
+- With Treadwell's larger brushes, Level ground, Pathen and Paved road in the Deep North need shallow snow wherever the brush paints, not just at its centre, so they no longer clear deep snow meant for the snow tools.
+
 # 1.37.0
 
 - Tames walk around lit campfires, hearths, bonfires and braziers instead of through them. They wait at the edge of a fire that you or their enemy stands in, and step out of one they end up in, without fleeing or losing their orders. Ridden and sitting tames still go where they are put.
