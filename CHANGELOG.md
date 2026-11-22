@@ -1,3 +1,7 @@
+# 1.39.1
+
+- An enchanting table no longer keeps a Charred fortress from resetting, and the reset removes it with everything else built inside. Your crafting stations, beds, campfires and hearths still keep the fortress as it is.
+
 # 1.39.0
 
 - Charred fortresses return a week after you first step inside them. The walls, gates, Charred crosses, bell fragment altar, spawners and ballistas are rebuilt, the treasure chests get fresh loot and the fortress's creatures come back. Everything built or left inside goes, except graves and tames, and ground dug or raised inside is levelled. A crafting station, enchanting table, bed, campfire or hearth of yours inside keeps the fortress as it is, and a fortress waits while any player is nearby. Fortresses found before this version reset once when the server starts.
