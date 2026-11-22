@@ -55,6 +55,8 @@ namespace EpicLootProgressionFix
             else if (LootRoller.ItemSets.TryGetValue(item, out var set))
             {
                 float total = 0f, crafted = 0f;
+                // A set that lists itself again further down counts as left to EpicLoot there, so a loop is walked only once.
+                shares[item] = 1f;
                 foreach (var entry in set.Loot ?? Array.Empty<LootDrop>())
                 {
                     if (entry == null || entry.Weight <= 0f) continue;
@@ -63,7 +65,7 @@ namespace EpicLootProgressionFix
                 }
                 share = total > 0f ? crafted / total : 0f;
             }
-            else if (item.IndexOf('.') >= 0 ||GatedItemTypeHelper.ItemsByTypeAndBoss.ContainsKey(item)) share = 1f;
+            else if (item.IndexOf('.') >= 0 || GatedItemTypeHelper.ItemsByTypeAndBoss.ContainsKey(item)) share = 1f;
             else if (GatedItemTypeHelper.AllItemsWithDetails.ContainsKey(item)) share = Eligibility.IsCraftingEligible(item) ? 1f : 0f;
             else
             {
