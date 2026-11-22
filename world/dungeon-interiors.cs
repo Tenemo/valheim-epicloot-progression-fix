@@ -439,8 +439,8 @@ namespace EpicLootProgressionFix
                 InFootprint(value.GetPosition(), center, radius));
         }
 
-        // Every buildable bed and crafting station, the enchanting table, and the campfires and hearth by the names players see.
-        // Braziers, torches and station upgrades don't count.
+        // Every buildable bed and crafting station and the campfires and hearth by the names players see. The enchanting table,
+        // braziers, torches and station upgrades don't count.
         private static readonly HashSet<string> CampfireNames = new HashSet<string> { "$piece_firepit", "$piece_hearth", "$piece_bonfire", "$piece_firepit_iron" };
         internal static HashSet<int> BaseBlockers()
         {
@@ -450,8 +450,8 @@ namespace EpicLootProgressionFix
             {
                 var piece = prefab != null ? prefab.GetComponent<Piece>() : null;
                 if (piece == null) continue;
-                if (prefab.GetComponent<Bed>() != null || prefab.GetComponent<CraftingStation>() != null || prefab.GetComponent<EpicLoot_UnityLib.EnchantingTable>() != null ||
-                    prefab.GetComponent<Fireplace>() != null && CampfireNames.Contains(piece.m_name))
+                if (prefab.GetComponent<EpicLoot_UnityLib.EnchantingTable>() == null && (prefab.GetComponent<Bed>() != null || prefab.GetComponent<CraftingStation>() != null ||
+                    prefab.GetComponent<Fireplace>() != null && CampfireNames.Contains(piece.m_name)))
                     found.Add(prefab.name.GetStableHashCode());
             }
             return baseBlockers = found;
