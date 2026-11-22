@@ -14,12 +14,14 @@ namespace EpicLootProgressionFix
     // dead only from its next physics step, so the killing hit called it too. Each arrow, bolt or staff projectile is a hit
     // of its own, so the first of a shot's projectiles called it before the next one killed the target. The meteor now waits
     // until the rest of the shot has landed and its hits on creatures another game runs are confirmed, and keeps its full
-    // charge for the next hit when the attack killed the target.
+    // charge for the next hit when the attack killed the target. A swing or staff hit on a creature another game runs has no
+    // confirmation, and its health changes here only when that game's update arrives, so the meteor waits for that instead.
     internal static class MeteorTiming
     {
         // A shot's projectiles reach one target within a physics step or two of each other. One that missed keeps flying,
-        // so the wait for it is short; a confirmation normally returns within a round trip.
-        private const float FlightWait = .1f, ConfirmationWait = 1f, KillMemory = 15f;
+        // so the wait for it is short; a confirmation normally returns within a round trip. A creature's health comes back with
+        // that game's next update of it, which a busy game sends later.
+        private const float FlightWait = .1f, ConfirmationWait = 1f, HealthWait = 2f, KillMemory = 15f;
 
         internal sealed class Burst
         {
@@ -32,8 +34,10 @@ namespace EpicLootProgressionFix
             internal Character Target;
             internal ZDOID TargetId;
             internal Vector3 Spot;
-            internal float Fire, Started;
+            internal float Fire, Started, Health;
             internal Burst Burst;
+            // Run by another game and not confirmed: the hit shows here only in the health that game sends back.
+            internal bool Remote;
         }
 
         private static readonly ConditionalWeakTable<Projectile, Burst> Bursts = new ConditionalWeakTable<Projectile, Burst>();
@@ -117,7 +121,10 @@ namespace EpicLootProgressionFix
                 Spot = replayed || __1 ? RangedHitConfirmation.Center(__1) : Vector3.zero,
                 Burst = replayed ? replayedBurst : Landing };
             if (replayedKill || Dead(call)) { Keep(call); return false; }
-            if (call.Burst == null) return true;
+            var view = !replayed && __1 ? __1.GetComponent<ZNetView>() : null;
+            call.Remote = view && view.IsValid() && !view.IsOwner();
+            if (call.Remote) call.Health = __1.GetHealth();
+            else if (call.Burst == null) return true;
             Calls.Add(call);
             return false;
         }
@@ -134,8 +141,9 @@ namespace EpicLootProgressionFix
             {
                 var call = Calls[index];
                 float waited = Time.time - call.Started;
-                if (waited < FlightWait && call.Burst.Projectiles.Any(projectile => projectile && !DidHit(projectile)) ||
-                    waited < ConfirmationWait && RangedHitConfirmation.Confirming(call.Burst)) { index++; continue; }
+                if (waited < FlightWait && call.Burst != null && call.Burst.Projectiles.Any(projectile => projectile && !DidHit(projectile)) ||
+                    waited < ConfirmationWait && RangedHitConfirmation.Confirming(call.Burst) ||
+                    waited < HealthWait && call.Remote && call.Target && call.Target.GetHealth() >= call.Health) { index++; continue; }
                 Calls.RemoveAt(index);
                 if (!call.Player || call.Player != Player.m_localPlayer) continue;
                 if (Dead(call)) { Keep(call); continue; }
