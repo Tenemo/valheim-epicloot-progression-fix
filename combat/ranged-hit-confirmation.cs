@@ -54,6 +54,7 @@ namespace EpicLootProgressionFix
             internal Skills.SkillType Skill;
             internal Receipt Result;
             internal object Mark;
+            internal MeteorTiming.Burst Burst;
             internal bool Resolved, ReplayEffects = true;
             internal readonly List<(Character Owner, Skills.SkillType Skill, float Amount, ItemDrop.ItemData Weapon)> SkillAwards =
                 new List<(Character, Skills.SkillType, float, ItemDrop.ItemData)>();
@@ -141,7 +142,7 @@ namespace EpicLootProgressionFix
             if (weapon == null || !Ranged(weapon.m_shared.m_skillType)) return;
             Current = new Shot { Target = target, TargetId = target.GetZDOID(), Owner = view.GetZDO().GetOwner(),
                 Position = target.transform.position, Center = target.GetCenterPoint(), Tamed = target.IsTamed(),
-                Weapon = weapon.Clone(), CoinsBefore = CountCoins(player), Started = Time.realtimeSinceStartup };
+                Weapon = weapon.Clone(), CoinsBefore = CountCoins(player), Started = Time.realtimeSinceStartup, Burst = MeteorTiming.Of(__instance) };
         }
 
         private static Exception EndImpact(Exception __exception, Shot __state)
@@ -208,7 +209,7 @@ namespace EpicLootProgressionFix
                     Target = character, TargetId = character.GetZDOID(), Owner = view.GetZDO().GetOwner(),
                     Position = character.transform.position, Center = character.GetCenterPoint(), Tamed = character.IsTamed(),
                     Weapon = weapon?.Clone(), CoinsBefore = CountCoins(Player.m_localPlayer), Started = Time.realtimeSinceStartup,
-                    ReplayEffects = Ranged(hit.m_skill)
+                    ReplayEffects = Ranged(hit.m_skill), Burst = MeteorTiming.Landing
                 };
             try
             {
@@ -446,6 +447,7 @@ namespace EpicLootProgressionFix
             if (!alive) { Refund(player, shot.CoinsSpent); return; }
             if (killed) Refund(player, shot.Stake);
             if (killed) BowVolleySound.ConfirmKill(shot.Volley, shot.TargetId);
+            if (killed) MeteorTiming.Killed(shot.TargetId);
             shot.Result = new Receipt { Known = true, Alive = true, Killed = killed, Dead = dead };
             var previous = Replaying;
             var previousWeapon = FiringWeapon();
@@ -488,9 +490,29 @@ namespace EpicLootProgressionFix
         }
 
         private static bool Matches(Character target) => Replaying != null && ReferenceEquals(target, Replaying.Target);
+        internal static bool Replayed(Character target, out MeteorTiming.Burst burst, out ZDOID id, out bool killed)
+        {
+            bool matches = Matches(target);
+            burst = matches ? Replaying.Burst : null;
+            id = matches ? Replaying.TargetId : ZDOID.None;
+            killed = matches && Replaying.Result.Killed;
+            return matches;
+        }
+        internal static bool Confirming(MeteorTiming.Burst burst) => burst != null && Pending.Values.Any(shot => shot.Burst == burst);
+        // A held meteor is called later, from where its hit landed.
+        private static Character pinnedTarget;
+        private static Vector3 pinnedCenter;
+        internal static void WithCenter(Character target, Vector3 center, Action action)
+        {
+            var (previousTarget, previousCenter) = (pinnedTarget, pinnedCenter);
+            (pinnedTarget, pinnedCenter) = (target, center);
+            try { action(); }
+            finally { (pinnedTarget, pinnedCenter) = (previousTarget, previousCenter); }
+        }
         internal static Vector3 Position(Character target) => Matches(target) ? Replaying.Position : target.transform.position;
         private static Vector3 ComponentPosition(Component target) => target is Character character && Matches(character) ? Replaying.Position : target.transform.position;
-        internal static Vector3 Center(Character target) => Matches(target) ? Replaying.Center : target.GetCenterPoint();
+        internal static Vector3 Center(Character target) => Matches(target) ? Replaying.Center :
+            pinnedTarget is object && ReferenceEquals(target, pinnedTarget) ? pinnedCenter : target.GetCenterPoint();
         private static bool Dead(Character target) => Matches(target) ? Replaying.Result.Dead : target.IsDead();
         private static bool Tamed(Character target) => Matches(target) ? Replaying.Tamed : target.IsTamed();
         private static bool Equal(UnityEngine.Object first, UnityEngine.Object second)

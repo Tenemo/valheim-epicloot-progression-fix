@@ -362,6 +362,7 @@ namespace EpicLootProgressionFix
                 Run(typeof(CorpseRotKillCredit), patches => CorpseRotKillCredit.Initialize(patches));
                 Run(typeof(RangedHitConfirmation), patches => RangedHitConfirmation.Initialize(patches, Logger));
                 Run(typeof(MeteorFlight), patches => MeteorFlight.Initialize(patches));
+                Run(typeof(MeteorTiming), patches => MeteorTiming.Initialize(patches));
                 Run(typeof(PerTargetSkillXp), patches => PerTargetSkillXp.Initialize(patches));
                 Run(typeof(EpicLootSkillLevels), patches => EpicLootSkillLevels.Initialize(patches));
                 Run(typeof(ResourcePools), patches => ResourcePools.Initialize(patches));
@@ -469,6 +470,7 @@ namespace EpicLootProgressionFix
                 DungeonInteriors.Tick();
                 RecallRecovery.Tick();
                 RangedHitConfirmation.Cleanup();
+                MeteorTiming.Tick();
                 SpawnProtectionOverlay.Tick();
             }
         }
