@@ -25,6 +25,8 @@ namespace EpicLootProgressionFix
         private const float IndexSeconds = 30f;
         private const int ChecksPerFrame = 64;
         private const int CellsPerFrame = 512;
+        // When no cell is Spacing clear, a bounty or map goes to any suitable cell at least this share as clear as the clearest.
+        private const float FallbackShare = 0.5f;
         // The campaign's scan takes about 100 ms in all, a few frames at this share without one long stall. Walking every world
         // object for each request still kept players waiting a third of a second on the server's frames, so a request is
         // answered from the last scan at once and starts the next one.
@@ -203,7 +205,7 @@ namespace EpicLootProgressionFix
             else spots.AddRange(reply);
         }
 
-        // Evenly among the band's suitable cells at least Spacing from every spot, or failing that the one farthest from them.
+        // Evenly among the band's suitable cells at least Spacing from every spot, or failing that among the least crowded ones.
         // Reports no spot only when the band has no suitable cell at all.
         private static IEnumerator Pick(Heightmap.Biome biome, List<Vector2> spots, string what, Action<bool, Vector3> onComplete)
         {
@@ -229,11 +231,7 @@ namespace EpicLootProgressionFix
                 if (clearance[i] >= Spacing) clear.Add(i);
             }
             // Trying the clear cells in random order and keeping the first suitable one gives each of them the same chance.
-            for (int i = clear.Count - 1; i > 0; i--)
-            {
-                int j = UnityEngine.Random.Range(0, i + 1);
-                (clear[i], clear[j]) = (clear[j], clear[i]);
-            }
+            Shuffle(clear);
             int checks = 0, mixed = -1;
             foreach (int i in clear)
             {
@@ -241,7 +239,7 @@ namespace EpicLootProgressionFix
                 var cell = new Vector2(x[first + i], z[first + i]);
                 if (Suitable(biome, cell, min, max, true, out var center))
                 {
-                    var point = Refine(biome, cell, center, min, max, true, spots);
+                    var point = Refine(biome, cell, center, min, max, true, spots, Spacing);
                     log.LogInfo($"Placed a {biome} {what} at ({point.x:0}, {point.z:0}), {Flat(point).magnitude:0} m from the world center and " +
                         $"{Describe(Clearance(Flat(point), spots))} from the nearest of {spots.Count} open bounty and treasure spots; {clear.Count} of {count} band cells were clear.");
                     onComplete(true, point);
@@ -254,33 +252,65 @@ namespace EpicLootProgressionFix
             {
                 var cell = new Vector2(x[first + mixed], z[first + mixed]);
                 Suitable(biome, cell, min, max, false, out var center);
-                var point = Refine(biome, cell, center, min, max, false, spots);
+                var point = Refine(biome, cell, center, min, max, false, spots, Spacing);
                 log.LogInfo($"Placed a {biome} {what} at ({point.x:0}, {point.z:0}) in a mixed-biome zone, {Describe(Clearance(Flat(point), spots))} from the nearest open spot.");
                 onComplete(true, point);
                 yield break;
             }
-            var farthest = Enumerable.Range(0, count).ToArray();
-            Array.Sort(clearance.Select(value => -value).ToArray(), farthest);
-            foreach (int i in farthest)
+            // No suitable cell is Spacing clear. The single farthest cell stays the same until the open spots change, and one beside
+            // a base, whose bounties are killed at once, took nearly every Mountain bounty for days. Choose evenly among the suitable
+            // cells at least FallbackShare as clear as the clearest one instead.
+            var order = Enumerable.Range(0, count).ToArray();
+            Array.Sort(clearance.Select(value => -value).ToArray(), order);
+            float clearest = -1f;
+            foreach (int i in order)
             {
                 if (++checks % ChecksPerFrame == 0) yield return null;
-                if (!Suitable(biome, new Vector2(x[first + i], z[first + i]), min, max, false, out var point)) continue;
+                if (!Suitable(biome, new Vector2(x[first + i], z[first + i]), min, max, false, out _)) continue;
+                clearest = clearance[i];
+                break;
+            }
+            if (clearest < 0f)
+            {
+                onComplete(false, Vector3.zero);
+                yield break;
+            }
+            float needed = clearest * FallbackShare;
+            var roomy = order.TakeWhile(i => clearance[i] >= needed).ToList();
+            Shuffle(roomy);
+            foreach (int i in roomy)
+            {
+                if (++checks % ChecksPerFrame == 0) yield return null;
+                var cell = new Vector2(x[first + i], z[first + i]);
+                if (!Suitable(biome, cell, min, max, false, out var center)) continue;
+                var point = Refine(biome, cell, center, min, max, false, spots, needed);
                 log.LogWarning($"No suitable {biome} cell in the {min:0}-{max:0} m band is {Spacing:0} m from all {spots.Count} open bounty and treasure spots; " +
-                    $"placed this {what} at ({point.x:0}, {point.z:0}), the farthest, {clearance[i]:0} m from the nearest.");
+                    $"placed this {what} at ({point.x:0}, {point.z:0}), {Clearance(Flat(point), spots):0} m from the nearest, among {roomy.Count} cells at least " +
+                    $"{needed:0} m clear; the clearest is {clearest:0} m.");
                 onComplete(true, point);
                 yield break;
             }
             onComplete(false, Vector3.zero);
         }
 
-        // Like EpicLoot, move up to half a cell away from the cell's center, staying clear of the open spots.
-        private static Vector3 Refine(Heightmap.Biome biome, Vector2 cell, Vector3 center, float min, float max, bool ownZone, List<Vector2> spots)
+        private static void Shuffle(List<int> cells)
+        {
+            for (int i = cells.Count - 1; i > 0; i--)
+            {
+                int j = UnityEngine.Random.Range(0, i + 1);
+                (cells[i], cells[j]) = (cells[j], cells[i]);
+            }
+        }
+
+        // Like EpicLoot, move up to half a cell away from the cell's center, staying at least needed from the open spots.
+        private static Vector3 Refine(Heightmap.Biome biome, Vector2 cell, Vector3 center, float min, float max, bool ownZone, List<Vector2> spots,
+            float needed)
         {
             float reach = cellSize() * 0.5f;
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 var candidate = cell + UnityEngine.Random.insideUnitCircle * reach;
-                if (Clearance(candidate, spots) >= Spacing && Suitable(biome, candidate, min, max, ownZone, out var point)) return point;
+                if (Clearance(candidate, spots) >= needed && Suitable(biome, candidate, min, max, ownZone, out var point)) return point;
             }
             return center;
         }
