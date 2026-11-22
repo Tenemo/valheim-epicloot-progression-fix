@@ -1,3 +1,7 @@
+# 1.39.0
+
+- Charred fortresses return a week after you first step inside them. The walls, gates, Charred crosses, bell fragment altar, spawners and ballistas are rebuilt, the treasure chests get fresh loot and the fortress's creatures come back. Everything built or left inside goes, except graves and tames, and ground dug or raised inside is levelled. A crafting station, enchanting table, bed, campfire or hearth of yours inside keeps the fortress as it is, and a fortress waits while any player is nearby. Fortresses found before this version reset once when the server starts.
+
 # 1.38.0
 
 - When enchanted loot drops only as gear you have crafted, each drop picks among the crafted gear of its kind at their usual odds relative to each other. Before, a drop that rolled uncrafted gear became the same land's fallback item, so a player missing both Mistlands trinkets and the Feather cape got a Wisplight from about 40% of Ashlands drops.
