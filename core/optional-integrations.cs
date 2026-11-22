@@ -69,6 +69,7 @@ namespace EpicLootProgressionFix
             Add("comfort", "Comfort room panel, chips and build actions", false, new[] { PluginIds.ComfortMe }, typeof(ComfortBuildActions), typeof(ComfortChipGain), typeof(ComfortRoomPanel));
             Add("ammo-count", "Ammunition counter placement", false, new[] { PluginIds.AmmoCount }, typeof(AmmoCountBadge));
             Add("ship-stats", "Ship Stats panel while steering", false, new[] { PluginIds.ShipStats }, typeof(ShipStatsHelm));
+            Add("terrain-brush-snow", "Deep snow limit for larger terrain brushes", false, new[] { PluginIds.Treadwell }, typeof(TerrainBrushSnow));
             Add("logout-effects", "Logout status snapshots and Rested comfort", false, new[] { PluginIds.LogoutTweaks }, typeof(DeadLogoutEffects), typeof(LogoutRestedComfort));
             Add("sailing", "Sailing ship health and death penalty", true, new[] { PluginIds.Sailing }, typeof(SailingShipHealth), typeof(SailingDeathPenalty));
             Add("carry-weight", "Effective skills in carry weight", true, new[] { PluginIds.SkilledCarryWeight }, typeof(EpicLootSkillLevels));

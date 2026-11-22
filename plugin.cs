@@ -46,6 +46,7 @@ namespace EpicLootProgressionFix
         internal const string NetworkPerformance = "MidnightsFX.NetworkPerformanceSystem";
         internal const string FastLink = "Azumatt.FastLink";
         internal const string ShipStats = "Azumatt.ShipStats";
+        internal const string Treadwell = "com.jstack424.treadwell";
 
         // The supported versions include the pack's pins and alternatives checked separately, such as StoreAndCraft.
         // Client-only mods are simply absent on the dedicated server.
@@ -81,6 +82,7 @@ namespace EpicLootProgressionFix
             { TameRiding, new[] { new System.Version("0.1.20") } },
             { FastLink, new[] { new System.Version("1.5.3") } },
             { ShipStats, new[] { new System.Version("1.0.8") } },
+            { Treadwell, new[] { new System.Version("1.0.1") } },
         };
         private static readonly HashSet<string> installed = new HashSet<string>(), available = new HashSet<string>();
         private static readonly Dictionary<string, string> unavailable = new Dictionary<string, string>();
@@ -145,6 +147,7 @@ namespace EpicLootProgressionFix
     [BepInDependency(PluginIds.TameRiding, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(PluginIds.NetworkPerformance, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(PluginIds.ShipStats, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(PluginIds.Treadwell, BepInDependency.DependencyFlags.SoftDependency)]
     [NetworkCompatibility(CompatibilityLevel.EveryoneMustHaveMod, VersionStrictness.Patch)]
     public sealed partial class Plugin : BaseUnityPlugin
     {
@@ -368,6 +371,7 @@ namespace EpicLootProgressionFix
                 Run(typeof(ResourcePools), patches => ResourcePools.Initialize(patches));
                 Run(typeof(InspirationAwards), patches => InspirationAwards.Initialize(patches));
                 Run(typeof(WeaponMistRange), patches => WeaponMistRange.Initialize(patches));
+                Run(typeof(TerrainBrushSnow), patches => TerrainBrushSnow.Initialize(patches));
                 Run(typeof(FedoHudPosition), patches => FedoHudPosition.Initialize(patches));
                 Run(typeof(FedoHudSkills), patches => FedoHudSkills.Initialize(Logger));
                 Run(typeof(FedoHudPreferences), patches => FedoHudPreferences.Initialize(Logger));
