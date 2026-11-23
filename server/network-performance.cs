@@ -55,9 +55,13 @@ namespace EpicLootProgressionFix
         // That pass would give a creature the server keeps to the nearest player. What a dedicated server owns in the zones it
         // generates ahead of players, creatures and their spawn points included, goes to a player like anything else and
         // spawns when one arrives.
+        // That pass gives up a bounty's spawner once its owner leaves the 3x3 zones around it, which the bounty's arrival
+        // range may still cover.
         private static bool KeepCreatureEligible(ZDO __instance, long uid)
         {
-            if (!Arbitrating || !CreaturePrefabs.IsCreature(__instance)) return true;
+            if (!Arbitrating) return true;
+            if (BountyArrivalRange.IsSpawner(__instance)) return uid != 0L || !BountyArrivalRange.Keeps(__instance);
+            if (!CreaturePrefabs.IsCreature(__instance)) return true;
             if (CreatureOwnership.ServerKeeps(__instance)) return false;
             return uid == 0L || CreatureOwnership.CanOwn(__instance, uid);
         }

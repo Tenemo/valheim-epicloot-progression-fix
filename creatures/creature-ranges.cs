@@ -182,40 +182,48 @@ namespace EpicLootProgressionFix
             }
         }
 
-        internal static bool CanOwn(ZDO creature, long owner)
+        // A player's game that can own objects now: where it is, its simulation distance and, for another game, its player
+        // object, which carries the sectors it has loaded. This game's own player has none.
+        internal static bool TryOwner(long owner, out Vector3 reference, out SimulationDistance distance, out ZDO player)
         {
+            reference = default; distance = default; player = null;
             if (owner == 0 || ZNet.instance == null || ZoneSystem.instance == null) return false;
-            Vector3 reference;
-            SimulationDistance distance;
-            ZDO player = null;
-            bool local = owner == ZDOMan.GetSessionID();
-            if (local)
+            if (owner == ZDOMan.GetSessionID())
             {
                 if (ZNet.instance.IsDedicated() || Player.m_localPlayer == null) return false;
                 reference = ZNet.instance.GetReferencePosition();
                 distance = ZNet.instance.GetSyncedSimulationDistance();
+                return true;
             }
-            else
-            {
-                var peer = ZNet.instance.GetPeer(owner);
-                if (peer == null || !peer.IsReady() || !peer.m_rpc.IsConnected() || peer.m_server || peer.m_characterID.IsNone()) return false;
-                player = ZDOMan.instance.GetZDO(peer.m_characterID);
-                if (player == null) return false;
-                reference = peer.GetRefPos();
-                distance = peer.m_simulationDistance;
-            }
+            var peer = ZNet.instance.GetPeer(owner);
+            if (peer == null || !peer.IsReady() || !peer.m_rpc.IsConnected() || peer.m_server || peer.m_characterID.IsNone()) return false;
+            player = ZDOMan.instance.GetZDO(peer.m_characterID);
+            if (player == null) return false;
+            reference = peer.GetRefPos();
+            distance = peer.m_simulationDistance;
+            return true;
+        }
+
+        // Whether a player's game has a sector loaded: this game's own zones, or what another game last published.
+        internal static bool Loaded(ZDO player, Vector2s sector) => player == null ? ZoneSystem.instance.IsZoneLoaded(sector) :
+            player.GetString(LoadedSectorsKey).Contains("|" + sector.x + "," + sector.y + "|");
+
+        internal static bool CanOwn(ZDO creature, long owner)
+        {
+            if (!TryOwner(owner, out var reference, out var distance, out var player)) return false;
             var position = creature.GetPosition();
             var delta = position - reference;
             float radius = SimulationPresets.Radius(distance);
             if (!(delta.x * delta.x + delta.z * delta.z <= radius * radius)) return false;
             var sector = ZoneSystem.GetZone(position);
             if (!InNearArea(ZoneSystem.GetZone(reference), sector, distance)) return false;
-            return local ? ZoneSystem.instance.IsZoneLoaded(sector) : player.GetString(LoadedSectorsKey).Contains("|" + sector.x + "," + sector.y + "|");
+            return Loaded(player, sector);
         }
 
         private static bool UseNativeOwnership(ZDO data, long candidate)
         {
             if (!data.Persistent) return false;
+            if (BountyArrivalRange.IsSpawner(data)) { BountyArrivalRange.Choose(data, candidate); return false; }
             if (!CreaturePrefabs.IsCreature(data)) return true;
             long owner = data.GetOwner();
             if (!CanOwn(data, owner)) Reassign(data, owner, candidate);
@@ -234,21 +242,24 @@ namespace EpicLootProgressionFix
             && ZNetScene.InActiveArea(creature.GetPosition(), ZNet.instance.GetReferencePosition());
 
         // A mod that replaces the game's ownership pass calls this for the same positions. A creature with an owner in range
-        // stays where it is, so which of several players in range runs it remains that mod's choice.
+        // stays where it is, so which of several players in range runs it remains that mod's choice. A bounty's spawner goes
+        // to a player within its arrival range that the mod's pass left out.
         internal static void ApplyRange(ZDOMan manager, Vector3 refPosition, long uid)
         {
             var native = ZNet.instance.GetSyncedSimulationDistance();
             manager.FindSectorObjects(ZoneSystem.GetZone(refPosition), new SimulationDistance(native.NearSimulationDistance, 0, native.IsClassic), NearObjects);
             foreach (var data in NearObjects)
             {
-                if (!data.Persistent || !CreaturePrefabs.IsCreature(data) || ServerKeeps(data)) continue;
+                if (!data.Persistent) continue;
+                if (BountyArrivalRange.IsSpawner(data)) { BountyArrivalRange.Claim(data, uid); continue; }
+                if (!CreaturePrefabs.IsCreature(data) || ServerKeeps(data)) continue;
                 long owner = data.GetOwner();
                 if (!CanOwn(data, owner)) Reassign(data, owner, uid);
             }
             NearObjects.Clear();
         }
 
-        private static bool NativeActiveArea(Vector3 point, Vector2s center, long owner)
+        internal static bool NativeActiveArea(Vector3 point, Vector2s center, long owner)
         {
             var peer = owner == ZDOMan.GetSessionID() ? null : ZNet.instance.GetPeer(owner);
             if (owner != ZDOMan.GetSessionID() && peer == null) return false;
