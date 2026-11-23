@@ -10,8 +10,17 @@ namespace EpicLootProgressionFix
     // Dundr or Jotun Witch form, or from the Trollstav's landing blast. Cinders such magic throws, the fires they light and
     // the cinders those fires spread keep the same origin, so they neither set player-built pieces alight nor burn them.
     // The untamed troll's own attacks still hit them, and ruins and other world-generated buildings take every hit as before.
+    // Tames also leave the shore ice and frozen ponds people build on whole; players' pickaxes still break them.
     internal static class FriendlyBuildingDamage
     {
+        // The Deep North's static shore ice and frozen ponds, and the broken pieces they leave behind. Floating floes and
+        // shards drift and aren't built on.
+        private static readonly HashSet<int> BuildableIce = new HashSet<int>
+        {
+            "IceShore".GetStableHashCode(), "IceShore_1".GetStableHashCode(), "IceShore_frac".GetStableHashCode(),
+            "IcePond_rock".GetStableHashCode(), "IcePond_rock_frac".GetStableHashCode(),
+        };
+
         private sealed class Origin
         {
             internal readonly ZDOID Creature;
@@ -83,6 +92,22 @@ namespace EpicLootProgressionFix
             return ZDOMan.instance?.GetZDO(hit.m_attacker)?.GetBool(ZDOVars.s_tamed) == true;
         }
 
+        // Only a tame's hit, not a player's magic: the hit's attacker, or the creature whose effect is acting now.
+        private static bool FromTame(HitData hit)
+        {
+            var creature = hit.m_attacker != ZDOID.None ? hit.m_attacker : current?.Creature ?? ZDOID.None;
+            if (creature == ZDOID.None) return false;
+            var attacker = hit.m_attacker != ZDOID.None ? hit.GetAttacker() : null;
+            if (attacker) return !attacker.IsPlayer() && attacker.IsTamed();
+            return ZDOMan.instance?.GetZDO(creature)?.GetBool(ZDOVars.s_tamed) == true;
+        }
+
+        private static bool IsBuildableIce(Component target)
+        {
+            var view = target.GetComponent<ZNetView>();
+            return view && view.IsValid() && BuildableIce.Contains(view.GetZDO().GetPrefab());
+        }
+
         [HarmonyPatch]
         private static class BuildingHits
         {
@@ -93,10 +118,14 @@ namespace EpicLootProgressionFix
                     yield return AccessTools.Method(type, "Damage", new[] { typeof(HitData) });
                     yield return AccessTools.Method(type, "RPC_Damage", new[] { typeof(long), typeof(HitData) });
                 }
+                // Shore ice and its broken pieces break area by area.
+                yield return AccessTools.Method(typeof(MineRock5), "Damage", new[] { typeof(HitData) });
+                yield return AccessTools.Method(typeof(MineRock5), "RPC_Damage", new[] { typeof(long), typeof(HitData), typeof(int) });
             }
 
             private static bool Prefix(Component __instance, HitData hit)
             {
+                if (IsBuildableIce(__instance)) return !FromTame(hit);
                 var piece = __instance.GetComponent<Piece>();
                 if (!piece || piece.GetCreator() == 0L) return true;
                 // Planted vegetation retains its existing crop/trampling policy and normal tree damage.
