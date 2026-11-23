@@ -25,8 +25,9 @@ namespace EpicLootProgressionFix
                 prefix: new HarmonyMethod(typeof(ServingTrayStacks), nameof(EquipOne)) { priority = Priority.First });
         }
 
-        // Moves one tray of a stack into a free cell of the same inventory and returns it, or null when the bag is full.
-        private static ItemDrop.ItemData TakeOne(Inventory inventory, ItemDrop.ItemData stack)
+        // Moves one item of a stack into a free cell of the same inventory and returns it, or null when the bag is full.
+        // Hildir's tempering takes one of a stacked item the same way.
+        internal static ItemDrop.ItemData TakeOne(Inventory inventory, ItemDrop.ItemData stack)
         {
             var cell = FindEmptySlot(inventory, false);
             if (cell.x < 0) return null;
