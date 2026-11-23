@@ -7,12 +7,15 @@ using UnityEngine;
 
 namespace EpicLootProgressionFix
 {
-    // Skip only entries the player already knows. The game and other mods still evaluate every
-    // unknown recipe and piece on each inventory notification, in the original order.
+    // Skip only entries the player already knows, in every discovery check: the game rechecks every recipe and
+    // carried piece on each inventory change, so a harvest's auto pickup ran a full check for each drop. The game and
+    // other mods still evaluate every unknown recipe and piece, in the original order.
     [HarmonyPatch(typeof(Player), "UpdateKnownRecipesList")]
     internal static class HarvestDiscovery
     {
         internal static Player Collector;
+        // With false, only bulk hive and nest pickups skip known entries, as before; only drivers switch it.
+        internal static bool EveryCheck = true;
         private static readonly AccessTools.FieldRef<Player, HashSet<string>> KnownRecipes =
             AccessTools.FieldRefAccess<Player, HashSet<string>>("m_knownRecipes");
         private static readonly AccessTools.FieldRef<HashSet<string>, int> SetVersion =
@@ -91,7 +94,7 @@ namespace EpicLootProgressionFix
 
         private static bool NextRecipe(ref List<Recipe>.Enumerator items, Player player)
         {
-            if (!ReferenceEquals(player, Collector)) return items.MoveNext();
+            if (!EveryCheck && !ReferenceEquals(player, Collector)) return items.MoveNext();
             var knowledge = KnownRecipes(player);
             var catalog = ForKnowledge(knowledge);
             int version = SetVersion(knowledge), index = RecipeIndex(ref items);
@@ -106,7 +109,7 @@ namespace EpicLootProgressionFix
 
         private static bool NextPiece(ref List<GameObject>.Enumerator items, Player player)
         {
-            if (!ReferenceEquals(player, Collector)) return items.MoveNext();
+            if (!EveryCheck && !ReferenceEquals(player, Collector)) return items.MoveNext();
             var knowledge = KnownRecipes(player);
             var pieces = PieceList(ref items);
             var table = ForKnowledge(knowledge).Tables.GetValue(pieces, _ => new PieceCatalog());
