@@ -10,10 +10,11 @@ namespace EpicLootProgressionFix
 {
     // Fylgja's Bond's spirit can be kept away: the Spirit Animal key, pressed while no creature but the spirit itself is under
     // the crosshair, turns its summoning off or on, a choice saved on the character. A spirit that leaves before its time is up,
-    // because it is sent away, the set comes off, it is left behind or another animal is bound, comes back only after the delay
-    // a fallen spirit waits, so none of those brings a fresh spirit at full health sooner than letting it fall. A spirit that
-    // lasts its whole time, or that is left behind by a portal or a dungeon doorway, which it can't pass, is followed at once
-    // by a fresh one, as EpicLoot has it.
+    // because it is sent away, the set stays off for 10 s, it is left behind or another animal is bound, comes back only after
+    // the delay a fallen spirit waits, so none of those brings a fresh spirit at full health sooner than letting it fall. Those
+    // 10 s let its player take out another weapon for a moment, such as a staff to cast a shield, while the spirit fights on.
+    // A spirit that lasts its whole time, or that is left behind by a portal or a dungeon doorway, which it can't pass, is
+    // followed at once by a fresh one, as EpicLoot has it.
     internal static class SpiritAnimalToggle
     {
         internal const string OffKey = Plugin.Id + ".spirit-animal-off";
@@ -46,8 +47,11 @@ namespace EpicLootProgressionFix
         private static readonly FieldInfo ButtonSetting = AccessTools.Field(Settings, "SpiritAnimalGamepadButton");
         // Zero while the player teleports, then counting up; a doorway's teleport can end in the frame it moves the player.
         private static readonly AccessTools.FieldRef<Player, float> SinceTeleport = AccessTools.FieldRefAccess<Player, float>("m_teleportCooldown");
+        internal const float SetOffGrace = 10f;
         private static StatusEffect offIndicator;
         private static float nextIndicatorCheck;
+        // When the spirit out last lost its set bonus; NaN while the bonus is active or no spirit is out.
+        private static float setOffSince = float.NaN;
 
         internal static bool IsOff(Player player) => player.m_customData.ContainsKey(OffKey);
         private static KeyCode Bound(FieldInfo setting) => (setting.GetValue(null) as ConfigEntry<KeyCode>)?.Value ?? KeyCode.None;
@@ -117,16 +121,22 @@ namespace EpicLootProgressionFix
         [HarmonyPatch(typeof(SpiritAnimal), "Tick")]
         private static class Leaving
         {
-            private static void Prefix(Player player)
+            private static bool Prefix(Player player)
             {
                 if (Time.time >= nextIndicatorCheck) ShowOff(player);
                 var spirit = Spirit();
                 var view = spirit ? GameFields.CharacterView(spirit) : null;
-                if (!view || !view.IsValid() || player.IsDead() || Time.time >= ExpireAt()) return;
-                if (IsOff(player) || !player.HasActiveMagicEffect(MagicEffectType.SpiritAnimal, out _)) Fall(spirit);
+                if (!view || !view.IsValid() || player.IsDead() || Time.time >= ExpireAt()) { setOffSince = float.NaN; return true; }
+                bool worn = player.HasActiveMagicEffect(MagicEffectType.SpiritAnimal, out _);
+                if (worn) setOffSince = float.NaN;
+                else if (float.IsNaN(setOffSince)) setOffSince = Time.time;
+                bool far = Vector3.Distance(player.transform.position, spirit.transform.position) > LeashDistance();
+                if (IsOff(player) || !worn && Time.time >= setOffSince + SetOffGrace) Fall(spirit);
                 // Left behind while its player teleports: EpicLoot fades it in this update and summons a fresh one at once.
-                else if (Vector3.Distance(player.transform.position, spirit.transform.position) > LeashDistance()
-                    && !player.IsTeleporting() && SinceTeleport(player) >= 1f) Fall(spirit);
+                else if (far && !player.IsTeleporting() && SinceTeleport(player) >= 1f) Fall(spirit);
+                // Within the grace EpicLoot would fade it for the missing bonus; the rest of its update only does that and summons.
+                else if (!worn && !far) return false;
+                return true;
             }
         }
 
