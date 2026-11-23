@@ -9,8 +9,9 @@ namespace EpicLootProgressionFix
     [HarmonyPatch(typeof(Character), "UpdateWalking")]
     internal static class AirborneIceMovement
     {
-        private static bool OnSurface(bool slippery, Character character) =>
-            slippery && (!character.IsPlayer() || character.IsOnGround());
+        // Ice moves nothing in the air. A creature with ice grip never records its skating speed on the ground, so
+        // still skating after a jump steered it toward that stale speed, and a Spirit Caller mount landed nearly stopped.
+        private static bool OnSurface(bool slippery, Character character) => slippery && character.IsOnGround();
 
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
