@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Emit;
 using EpicLoot;
 using EpicLoot.Crafting;
@@ -29,6 +30,38 @@ namespace EpicLootProgressionFix
             code[at].operand = null;
             code.InsertRange(at + 1, new[] { new CodeInstruction(OpCodes.Pop), new CodeInstruction(OpCodes.Br, destination) });
             return code;
+        }
+    }
+
+    // EpicLoot's description and drag hint promise one slot for every gift; name the slots the gift's rarity adds.
+    [HarmonyPatch(typeof(ItemDataExtensions), nameof(ItemDataExtensions.GetDescription))]
+    internal static class GiftDescription
+    {
+        // Resolved with the class, which the plugin does at startup for every class, so a changed API stops the add-on there.
+        private static readonly Func<ItemRarity, int> SlotsAdded = AccessTools.MethodDelegate<Func<ItemRarity, int>>(
+            AccessTools.Method(typeof(ShardSlotChisel), "SlotsAddedBy") ?? throw new InvalidOperationException("EpicLoot's gift slot count changed."));
+
+        internal static string Slots(ItemDrop.ItemData gift)
+        {
+            int slots = SlotsAdded(gift.GetShardSlotChiselRarity());
+            return slots == 1 ? "a shard slot" : slots + " shard slots";
+        }
+
+        private static void Postfix(ItemDrop.ItemData itemData, ref string __result)
+        {
+            if (itemData.IsShardSlotChisel()) __result = "An extremely powerful artifact, said to embed " + Slots(itemData) + " into any magic item.";
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class GiftHint
+    {
+        private static MethodBase TargetMethod() => AccessTools.Method(MagicTooltipContext.Gatherer, "GetSocketOpenHint");
+
+        private static void Postfix(object __instance, ref string __result)
+        {
+            var item = (ItemDrop.ItemData)MagicTooltipContext.Item.GetValue(__instance);
+            if (item.IsShardSlotChisel()) __result = "<color=yellow><b>Drag onto a magic item to add " + GiftDescription.Slots(item) + "</b></color>";
         }
     }
 
