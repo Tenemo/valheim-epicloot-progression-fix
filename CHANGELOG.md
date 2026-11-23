@@ -1,3 +1,8 @@
+# 1.40.0
+
+- A Fylgja's Bond spirit keeps fighting for 10 s after a set piece comes off, so you can take out another weapon for a moment, such as a staff to cast a shield. Put the set back on within that time and the spirit stays with its own time and health; after that it leaves and returns after the usual 30 s.
+- Tames, including Fylgja's Bond spirits and summoned skeletons and spirit animals, no longer break shore ice and frozen ponds, so a lox's stomp no longer takes away the ice under your buildings. Your pickaxe, the Trollstav's troll and wild creatures still break them.
+
 # 1.39.1
 
 - An enchanting table no longer keeps a Charred fortress from resetting, and the reset removes it with everything else built inside. Your crafting stations, beds, campfires and hearths still keep the fortress as it is.
