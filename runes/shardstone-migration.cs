@@ -13,6 +13,8 @@ namespace EpicLootProgressionFix
     internal static class ShardstoneMigration
     {
         private static bool queued, repairing;
+        // Off checks drops without EpicLoot data too; only drivers switch it.
+        internal static bool SkipPlainDrops = true;
         private static readonly HashSet<string> RefreshedEffects = new HashSet<string> {
             MagicEffectType.UseAdrenalineAsStamina, MagicEffectType.PerfectDodgeGivesSpeed, MagicEffectType.RestingHealthRegen,
             MagicEffectType.IncreaseMiningDrop, MagicEffectType.IncreaseTreeDrop,
@@ -168,9 +170,11 @@ namespace EpicLootProgressionFix
         [HarmonyPatch(typeof(ItemDrop), "SlowUpdate"), HarmonyPostfix]
         private static void GroundUpdated(ItemDrop __instance) => GroundItem(__instance);
 
+        // Runs on every load and slow update of every drop, as when auto pickup checks a harvest's drops each physics step, so a
+        // drop without EpicLoot data, which has no sockets to repair, returns first.
         private static void GroundItem(ItemDrop __instance)
         {
-            if (!Ready || repairing) return;
+            if ((SkipPlainDrops && !MagicItemData.HasMagicData(__instance.m_itemData)) || !Ready || repairing) return;
             var view = __instance.GetComponent<ZNetView>();
             if (view == null || !view.IsValid() || !view.IsOwner()) return;
             repairing = true;
