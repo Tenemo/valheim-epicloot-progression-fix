@@ -103,11 +103,13 @@ namespace EpicLootProgressionFix
         private static bool KeepSingleMachineHint(Smelter __0) => !Supported(__0) || !BulkPickup.TryGetHarvestRadius(out _, true) ||
             fillAllKey.Value.MainKey != BulkPickup.Modifier;
 
+        // AzuCraftyBoxes' own loading takes the piece and sends it to the station's owner unconfirmed, so a station whose owner
+        // is gone or ignores it eats the piece. The local player's single and bulk loads both go through Load instead.
         private static bool SkipSingleMachineSupply(Component __0, Humanoid user, ref bool __result)
         {
             // An Ashlands hot tub takes no wood, so nearby chests keep theirs too.
             if (__0 is Smelter tub && AshlandsHotTubs.Heated(tub)) { __result = true; return false; }
-            if (user != Player.m_localPlayer || !Supported(__0) || !BulkPickup.TryGetHarvestRadius(out _)) return true;
+            if (user != Player.m_localPlayer || !Supported(__0)) return true;
             __result = true;
             return false;
         }
@@ -259,26 +261,53 @@ namespace EpicLootProgressionFix
                 choices.FirstOrDefault(choice => FindSupply(station, player, choice, false) != null);
         }
 
+        // E loads one piece into this station and Shift+E fills every station of its kind nearby. Full stations and wrong
+        // explicit items go on to the game's own warnings.
         private static bool Begin(Component station, Humanoid user, ItemDrop.ItemData explicitItem, bool fuel, ref bool result)
         {
-            if (user != Player.m_localPlayer || !Supported(station) || !BulkPickup.TryGetHarvestRadius(out float radius)) return true;
+            if (user != Player.m_localPlayer || !Supported(station) || canPull == null) return true;
+            bool bulk = BulkPickup.TryGetHarvestRadius(out float radius);
+            var stations = bulk ? Nearby(station, radius) : new List<Component> { station };
             result = false;
             if (running) return false;
-            if (!Nearby(station, radius).Any(candidate => Room(candidate, fuel) > 0)) return true;
+            if (!stations.Any(candidate => Room(candidate, fuel) > 0)) return true;
             var player = (Player)user;
             ItemDrop ingredient = fuel ? Fuel(station) : explicitItem?.m_dropPrefab.GetComponent<ItemDrop>();
             if (explicitItem != null && (ingredient == null || fuel && explicitItem.m_dropPrefab.name != ingredient.name ||
                 !fuel && !ItemAllowed((Smelter)station, ingredient.name))) return true;
             if (ingredient == null)
                 ingredient = SelectIngredient(station, player, fuel);
-            if (ingredient == null || !canPull(Utils.GetPrefabName(station.gameObject), ingredient.name))
+            if (ingredient == null || !canPull(Utils.GetPrefabName(station.gameObject), ingredient.name) ||
+                !bulk && SinglePiece(station, player, ingredient, fuel, explicitItem) == null)
             {
                 player.Message(MessageHud.MessageType.Center, "$msg_noprocessableitems");
                 return false;
             }
             result = true;
-            player.StartCoroutine(Fill(station, player, ingredient, fuel, radius));
+            player.StartCoroutine(Load(stations, player, ingredient, fuel, !bulk, explicitItem));
             return false;
+        }
+
+        // A single press takes the chosen item, or the first stack in the bag, or a piece from a nearby chest, as the game and
+        // AzuCraftyBoxes did.
+        private static Supply SinglePiece(Component station, Player player, ItemDrop ingredient, bool fuel, ItemDrop.ItemData chosen)
+        {
+            var inventory = player.GetInventory();
+            if (chosen != null && inventory.ContainsItem(chosen)) return new Supply { Inventory = inventory, Item = chosen };
+            var item = inventory.GetAllItems().FirstOrDefault(candidate => candidate.m_dropPrefab && candidate.m_dropPrefab.name == ingredient.name);
+            if (item != null) return new Supply { Inventory = inventory, Item = item };
+            var chest = ChestSupply(fuel ? station : player, ingredient.name);
+            return chest.Item == null ? null : new Supply { Inventory = chest.Inventory, Item = chest.Item, Chest = chest.Chest };
+        }
+
+        // A load is sent to the game that owns the station. One owned by nobody, or by a game that is no longer among the
+        // players, would never answer, so this game takes the station over first.
+        private static void ClaimIfOwnerGone(ZNetView view)
+        {
+            long owner = view.GetZDO().GetOwner();
+            if (owner == ZDOMan.GetSessionID()) return;
+            if (owner != 0L && ZNet.instance && ZNet.instance.GetPlayerList().Any(info => info.m_characterID.UserID == owner)) return;
+            view.ClaimOwnership();
         }
 
         [HarmonyPrefix, HarmonyPriority(Priority.First - 1), HarmonyPatch(typeof(Smelter), "OnAddOre")]
@@ -293,22 +322,30 @@ namespace EpicLootProgressionFix
         private static bool CookingFuel(CookingStation __instance, Humanoid user, ItemDrop.ItemData item, ref bool __result, bool __runOriginal) =>
             !__runOriginal || Begin(__instance, user, item, true, ref __result);
 
-        private static IEnumerator Fill(Component target, Player player, ItemDrop ingredient, bool fuel, float radius)
+        private static IEnumerator Fill(Component target, Player player, ItemDrop ingredient, bool fuel, float radius) =>
+            Load(Nearby(target, radius), player, ingredient, fuel, false, null);
+
+        // Pieces the owner's game takes at once go in several to a frame, within a few milliseconds of work.
+        private static readonly long FrameBudget = System.Diagnostics.Stopwatch.Frequency * 3 / 1000;
+
+        // Each piece leaves its bag or chest only for an owner that confirms it; a refused or unanswered piece comes back.
+        private static IEnumerator Load(List<Component> stations, Player player, ItemDrop ingredient, bool fuel, bool single, ItemDrop.ItemData chosen)
         {
             running = true;
             try
             {
-                foreach (var station in Nearby(target, radius))
+                long frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                foreach (var station in stations)
                 {
-                    int limit = Room(station, fuel);
+                    int limit = single ? 1 : Room(station, fuel);
                     for (int index = 0; index < limit; index++)
                     {
                         if (!station || !player || player.IsDead() || Room(station, fuel) == 0 ||
                             !fuel && !ItemAllowed((Smelter)station, ingredient.name)) break;
-                        var source = FindSupply(station, player, ingredient, fuel);
+                        var source = single ? SinglePiece(station, player, ingredient, fuel, chosen) : FindSupply(station, player, ingredient, fuel);
                         if (source == null) break;
                         var view = station.GetComponent<ZNetView>();
-                        if (view.GetZDO().GetOwner() == 0L) view.ClaimOwnership();
+                        ClaimIfOwnerGone(view);
                         var addition = new Addition { Station = station, Source = source, Item = source.Item.Clone(),
                             Owner = view.GetZDO().GetOwner(), ReturnPosition = player.transform.position + Vector3.up, Fuel = fuel };
                         addition.Item.m_stack = 1;
@@ -319,20 +356,43 @@ namespace EpicLootProgressionFix
                         int request = ++nextRequest;
                         Pending.Add(request, addition);
                         view.InvokeRPC(addition.Owner, AddRpc, request, ingredient.name, fuel, addition.Item.m_cheated);
-                        float deadline = Time.time + 5f;
-                        while (!addition.Accepted.HasValue && Time.time < deadline) yield return null;
+                        if (!addition.Accepted.HasValue)
+                        {
+                            float deadline = Time.time + 5f;
+                            while (!addition.Accepted.HasValue && Time.time < deadline) yield return null;
+                            frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                        }
                         Pending.Remove(request);
                         if (!addition.Accepted.HasValue)
                         {
+                            Return(addition);
                             if (player) player.Message(MessageHud.MessageType.Center, "The machine did not respond.");
                             yield break;
                         }
                         if (!addition.Accepted.Value) break;
-                        yield return null;
+                        if (single)
+                        {
+                            if (player) player.Message(MessageHud.MessageType.Center, "$msg_added " + addition.Item.m_shared.m_name);
+                            yield break;
+                        }
+                        if (System.Diagnostics.Stopwatch.GetTimestamp() - frameStart > FrameBudget)
+                        {
+                            yield return null;
+                            frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                        }
                     }
                 }
             }
             finally { running = false; }
+        }
+
+        private static void Return(Addition addition)
+        {
+            if (addition.Source.Inventory.AddItem(addition.Item))
+            {
+                if (addition.Source.Chest != null) saveChest.Invoke(addition.Source.Chest, null);
+            }
+            else ItemDrop.DropItem(addition.Item, 1, addition.ReturnPosition, Quaternion.identity);
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(Smelter), "Awake")]
@@ -375,11 +435,7 @@ namespace EpicLootProgressionFix
                     }
                     return;
                 }
-                if (addition.Source.Inventory.AddItem(addition.Item))
-                {
-                    if (addition.Source.Chest != null) saveChest.Invoke(addition.Source.Chest, null);
-                }
-                else ItemDrop.DropItem(addition.Item, 1, addition.ReturnPosition, Quaternion.identity);
+                Return(addition);
             });
         }
 
