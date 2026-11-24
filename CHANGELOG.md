@@ -1,3 +1,13 @@
+# 1.41.0
+
+- E on a kiln, smelter, oven, fire, cooking station, fermenter, turret, item stand, armor stand, door or chest works when nobody's game runs it or the game that did has left. Before, the item left your bag and nothing happened, the door stayed shut or the chest didn't open.
+- E on a kiln, smelter or oven puts the piece in or gives it back: if the station refuses it, the piece returns to your bag or chest. Shift+E fills a row of kilns or smelters several pieces at a time instead of one piece a frame.
+- Tempering a stack of identical items at Hildir tempers one of them and moves it to its own bag slot; the rest of the stack stays in her list to temper one at a time. Before, one temper raised the whole stack. Tempering a stack needs a free bag slot. Hildir's list shows a tempered item's new value.
+- Brokkr's Gift says how many shard slots it adds: 2 for a Mythic gift and 3 for an Ancient one.
+- A bounty or treasure starts when you come within about 50 m of its map circle, wherever the area's borders fall. Before, it could stay empty until you were much closer.
+- Spirit Caller mounts keep their speed when they jump on ice, and a ridden tame jumping on flat ice no longer shoots far past its running speed.
+- Picking up a large harvest with auto pickup stutters less, most of all with a hammer, hoe or cultivator in hand.
+
 # 1.40.0
 
 - A Fylgja's Bond spirit keeps fighting for 10 s after a set piece comes off, so you can take out another weapon for a moment, such as a staff to cast a shield. Put the set back on within that time and the spirit stays with its own time and health; after that it leaves and returns after the usual 30 s.
