@@ -261,6 +261,20 @@ namespace EpicLootProgressionFix
                 choices.FirstOrDefault(choice => FindSupply(station, player, choice, false) != null);
         }
 
+        // A single press picks as the game does, the first conversion the bag holds, favorites included, then one a nearby chest
+        // can give this station.
+        private static ItemDrop SelectSingle(Component station, Player player, bool fuel)
+        {
+            if (fuel) return Fuel(station);
+            var choices = ((Smelter)station).m_conversion.Where(recipe => recipe.m_from && ItemAllowed((Smelter)station, recipe.m_from.name)).Select(recipe => recipe.m_from).ToList();
+            var inventory = player.GetInventory();
+            return choices.FirstOrDefault(choice => BagPiece(inventory, choice.name) != null) ??
+                choices.FirstOrDefault(choice => CanPull(station, choice.name) && ChestSupply(player, choice.name).Item != null);
+        }
+
+        private static ItemDrop.ItemData BagPiece(Inventory inventory, string prefab) =>
+            inventory.GetAllItems().FirstOrDefault(candidate => candidate.m_dropPrefab && candidate.m_dropPrefab.name == prefab);
+
         // E loads one piece into this station and Shift+E fills every station of its kind nearby. Full stations and wrong
         // explicit items go on to the game's own warnings.
         private static bool Begin(Component station, Humanoid user, ItemDrop.ItemData explicitItem, bool fuel, ref bool result)
@@ -276,11 +290,13 @@ namespace EpicLootProgressionFix
             if (explicitItem != null && (ingredient == null || fuel && explicitItem.m_dropPrefab.name != ingredient.name ||
                 !fuel && !ItemAllowed((Smelter)station, ingredient.name))) return true;
             if (ingredient == null)
-                ingredient = SelectIngredient(station, player, fuel);
-            if (ingredient == null || !canPull(Utils.GetPrefabName(station.gameObject), ingredient.name) ||
-                !bulk && SinglePiece(station, player, ingredient, fuel, explicitItem) == null)
+                ingredient = bulk ? SelectIngredient(station, player, fuel) : SelectSingle(station, player, fuel);
+            if (ingredient == null || (bulk ? !canPull(Utils.GetPrefabName(station.gameObject), ingredient.name) :
+                SinglePiece(station, player, ingredient, fuel, explicitItem) == null))
             {
-                player.Message(MessageHud.MessageType.Center, "$msg_noprocessableitems");
+                // The game's own messages: a missing fuel is named, a missing ore is not.
+                player.Message(MessageHud.MessageType.Center, fuel && ingredient != null && !bulk ?
+                    "$msg_donthaveany " + ingredient.m_itemData.m_shared.m_name : "$msg_noprocessableitems");
                 return false;
             }
             result = true;
@@ -288,14 +304,15 @@ namespace EpicLootProgressionFix
             return false;
         }
 
-        // A single press takes the chosen item, or the first stack in the bag, or a piece from a nearby chest, as the game and
-        // AzuCraftyBoxes did.
+        // A single press takes the chosen item, or the first stack in the bag, favorites included, or a piece from a nearby chest
+        // that AzuCraftyBoxes would pull into this station, as the game and AzuCraftyBoxes did.
         private static Supply SinglePiece(Component station, Player player, ItemDrop ingredient, bool fuel, ItemDrop.ItemData chosen)
         {
             var inventory = player.GetInventory();
             if (chosen != null && inventory.ContainsItem(chosen)) return new Supply { Inventory = inventory, Item = chosen };
-            var item = inventory.GetAllItems().FirstOrDefault(candidate => candidate.m_dropPrefab && candidate.m_dropPrefab.name == ingredient.name);
+            var item = BagPiece(inventory, ingredient.name);
             if (item != null) return new Supply { Inventory = inventory, Item = item };
+            if (!CanPull(station, ingredient.name)) return null;
             var chest = ChestSupply(fuel ? station : player, ingredient.name);
             return chest.Item == null ? null : new Supply { Inventory = chest.Inventory, Item = chest.Item, Chest = chest.Chest };
         }

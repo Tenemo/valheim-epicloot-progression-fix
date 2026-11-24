@@ -236,7 +236,9 @@ namespace EpicLootProgressionFix
         private static ItemDrop OrdinaryOre(Smelter station, Supplies supplies)
         {
             var recipes = station.m_conversion.Where(recipe => recipe.m_from && OreAllowed(station, recipe.m_from.name)).ToArray();
-            bool native = !supplies.Crafty || recipes.Any(recipe => supplies.BagCount(recipe.m_from) > 0 && BulkProcessing.CanPull(station, recipe.m_from.name));
+            // A supported station's E takes any matching bag piece first, as the game does, and AzuCraftyBoxes' rules apply only to chests.
+            bool native = !supplies.Crafty || recipes.Any(recipe => supplies.BagCount(recipe.m_from) > 0 &&
+                (BulkProcessing.Supported(station) || BulkProcessing.CanPull(station, recipe.m_from.name)));
             if (native) return recipes.Select(recipe => supplies.Bag.GetItem(recipe.m_from.m_itemData.m_shared.m_name)).Where(item => item != null).Select(Prefab).FirstOrDefault();
             foreach (var recipe in recipes)
                 if (BulkProcessing.CanPull(station, recipe.m_from.name) && supplies.ChestFirst(supplies.Player, recipe.m_from)) return recipe.m_from;
