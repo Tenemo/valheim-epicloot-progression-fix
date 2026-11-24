@@ -55,6 +55,15 @@ namespace EpicLootProgressionFix
             if (!MarkIce(__instance.gameObject)) LocationsWithoutIce.Add(name);
         }
 
+        // A dungeon places its rooms after its location wakes, so a room's ice is marked as the room wakes.
+        [HarmonyPostfix, HarmonyPatch(typeof(global::Room), "Awake")]
+        private static void MarkRoom(global::Room __instance)
+        {
+            string name = "room " + Utils.GetPrefabName(__instance.gameObject);
+            if (LocationsWithoutIce.Contains(name)) return;
+            if (!MarkIce(__instance.gameObject)) LocationsWithoutIce.Add(name);
+        }
+
         private static bool IsIce(int id, Collider collider)
         {
             if (IceColliders.TryGetValue(id, out bool ice)) return ice;
