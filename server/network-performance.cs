@@ -60,7 +60,7 @@ namespace EpicLootProgressionFix
         private static bool KeepCreatureEligible(ZDO __instance, long uid)
         {
             if (!Arbitrating) return true;
-            if (BountyArrivalRange.IsSpawner(__instance)) return uid != 0L || !BountyArrivalRange.Keeps(__instance);
+            if (BountyArrivalRange.IsSpawner(__instance)) return uid == __instance.GetOwner() || !BountyArrivalRange.Keeps(__instance);
             if (!CreaturePrefabs.IsCreature(__instance)) return true;
             if (CreatureOwnership.ServerKeeps(__instance)) return false;
             return uid == 0L || CreatureOwnership.CanOwn(__instance, uid);
