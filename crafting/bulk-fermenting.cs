@@ -229,7 +229,7 @@ namespace EpicLootProgressionFix
                     var source = Select(station, player, bulk, prefab);
                     if (source == null) continue;
                     var view = station.GetComponent<ZNetView>();
-                    if (view.GetZDO().GetOwner() == 0L) view.ClaimOwnership();
+                    StationOwnership.TakeOver(view);
                     // Another owner gives a new barrel its identity shortly; until then its payment could not be settled later.
                     long barrel = Identity(view);
                     if (barrel == 0L) continue;
@@ -286,7 +286,7 @@ namespace EpicLootProgressionFix
                     if (!player || player != Player.m_localPlayer || player.IsDead()) yield break;
                     var view = station ? station.GetComponent<ZNetView>() : null;
                     if (!view || !view.IsValid() || !Ready(station) || !WardAccess.Allowed(station, player.GetPlayerID())) continue;
-                    if (view.GetZDO().GetOwner() == 0L) view.ClaimOwnership();
+                    StationOwnership.TakeOver(view);
                     view.InvokeRPC("RPC_Tap");
                     float deadline = Time.realtimeSinceStartup + 5f;
                     while (generation == playerGeneration && station && view.IsValid() && Ready(station) && Time.realtimeSinceStartup < deadline) yield return null;

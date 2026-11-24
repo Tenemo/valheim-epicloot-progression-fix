@@ -300,16 +300,6 @@ namespace EpicLootProgressionFix
             return chest.Item == null ? null : new Supply { Inventory = chest.Inventory, Item = chest.Item, Chest = chest.Chest };
         }
 
-        // A load is sent to the game that owns the station. One owned by nobody, or by a game that is no longer among the
-        // players, would never answer, so this game takes the station over first.
-        private static void ClaimIfOwnerGone(ZNetView view)
-        {
-            long owner = view.GetZDO().GetOwner();
-            if (owner == ZDOMan.GetSessionID()) return;
-            if (owner != 0L && ZNet.instance && ZNet.instance.GetPlayerList().Any(info => info.m_characterID.UserID == owner)) return;
-            view.ClaimOwnership();
-        }
-
         [HarmonyPrefix, HarmonyPriority(Priority.First - 1), HarmonyPatch(typeof(Smelter), "OnAddOre")]
         private static bool Ore(Smelter __instance, Humanoid user, ItemDrop.ItemData item, ref bool __result, bool __runOriginal) =>
             !__runOriginal || Begin(__instance, user, item, false, ref __result);
@@ -345,7 +335,7 @@ namespace EpicLootProgressionFix
                         var source = single ? SinglePiece(station, player, ingredient, fuel, chosen) : FindSupply(station, player, ingredient, fuel);
                         if (source == null) break;
                         var view = station.GetComponent<ZNetView>();
-                        ClaimIfOwnerGone(view);
+                        StationOwnership.TakeOver(view);
                         var addition = new Addition { Station = station, Source = source, Item = source.Item.Clone(),
                             Owner = view.GetZDO().GetOwner(), ReturnPosition = player.transform.position + Vector3.up, Fuel = fuel };
                         addition.Item.m_stack = 1;

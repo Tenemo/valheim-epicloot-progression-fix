@@ -307,7 +307,7 @@ namespace EpicLootProgressionFix
         private static void SendCollection(ZNetView view, string method, object[] arguments)
         {
             if (currentCollection == null) { view.InvokeRPC(method, arguments); return; }
-            if (view.GetZDO().GetOwner() == 0L) view.ClaimOwnership();
+            StationOwnership.TakeOver(view);
             currentCollection.Owner = view.GetZDO().GetOwner();
             int request = currentCollection.Request = ++nextRequest;
             PendingCollections.Add(request, currentCollection);
