@@ -352,13 +352,19 @@ namespace EpicLootProgressionFix
                             while (!addition.Accepted.HasValue && Time.time < deadline) yield return null;
                             frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
                         }
-                        Pending.Remove(request);
                         if (!addition.Accepted.HasValue)
                         {
-                            Return(addition);
+                            // An owner that is still playing may answer late, and its answer still returns a refused piece;
+                            // only a piece sent to a game that has gone comes back now.
+                            if (StationOwnership.Gone(addition.Owner))
+                            {
+                                Pending.Remove(request);
+                                Return(addition);
+                            }
                             if (player) player.Message(MessageHud.MessageType.Center, "The machine did not respond.");
                             yield break;
                         }
+                        Pending.Remove(request);
                         if (!addition.Accepted.Value) break;
                         if (single)
                         {
