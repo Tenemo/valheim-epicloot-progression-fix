@@ -201,6 +201,7 @@ namespace EpicLootProgressionFix
     // EpicLoot builds every row's item tooltip, twice, while it fills a list, which made opening the table and switching
     // its tabs stall with a full bag or nearby chests. The rows you pick items from build their tooltip once, when it is
     // about to show, and meanwhile a millisecond's worth of rows a frame from the top, so a hovered row is normally ready.
+    // Result and cost rows, which every selection change fills again, build theirs only when it is about to show.
     // EpicLoot also reads Shift only while it builds a tooltip's text, so pressing Shift over a row changed nothing; the
     // hovered row rebuilds when Shift changes and every 0.2 s, for health-dependent costs.
     [HarmonyPatch(typeof(MultiSelectItemListElement), nameof(MultiSelectItemListElement.SetItem))]
@@ -221,6 +222,8 @@ namespace EpicLootProgressionFix
 
         // True while SetItem fills a row whose tooltip waits; SetMagicItem and SetItemTooltip then leave it empty.
         internal static bool Deferring { get; private set; }
+        // The shipped behavior; the isolated client switches it off to compare with result and cost rows filled at once.
+        internal static bool DeferReadOnly = true;
 
         private MultiSelectItemListElement element;
         private bool waiting;
@@ -240,7 +243,7 @@ namespace EpicLootProgressionFix
             tracker.builtWithDetails = MagicItem.ShowEffectDetails;
             tracker.refreshAt = Time.unscaledTime + .2f;
             tracker.waiting = deferred;
-            if (deferred && !tracker.queued)
+            if (deferred && !tracker.queued && !__instance.ReadOnly)
             {
                 tracker.queued = true;
                 Pending.Enqueue(tracker);
@@ -249,11 +252,11 @@ namespace EpicLootProgressionFix
 
         private static void Finalizer() => Deferring = false;
 
-        // Cost, product and Convert Materials rows are few and keep EpicLoot's own filling, as do Auga's tooltips. A row
-        // whose tooltip is showing or under the pointer fills at once, as EpicLoot's own setter shows the new text there.
+        // Convert Materials' rows keep EpicLoot's own filling, as do Auga's tooltips. A row whose tooltip is showing or
+        // under the pointer fills at once, as EpicLoot's own setter shows the new text there.
         private static bool CanWait(MultiSelectItemListElement element, IListElement item)
         {
-            if (element.ReadOnly || EpicLoot.EpicLoot.HasAuga || item?.GetItem() == null) return false;
+            if (element.ReadOnly && !DeferReadOnly || EpicLoot.EpicLoot.HasAuga || item?.GetItem() == null) return false;
             var shown = ShownTooltip();
             if (shown != null && (shown == element.Tooltip || shown == element.ItemHoverTooltip)) return false;
             if (ZInput.instance != null && element.transform is RectTransform rect &&
