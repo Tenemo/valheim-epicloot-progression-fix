@@ -20,14 +20,15 @@ namespace EpicLootProgressionFix
     // forest's edge came back as a Black Forest miniboss, and names it after the player's character model, "Killer of
     // Human". A miniboss now comes only to a biome where the world spawns its creature on its own; a creature the world
     // never spawns on its own, such as a crypt's skeletons, keeps the biome where it killed. It is named after the player it
-    // killed, and its escorts come from the biome it appears in. Minibosses already in the pool follow the same rules.
+    // killed, and its escorts come from the biome it appears in. Minibosses already in the pool follow the same rules. In the
+    // ocean, StarLevelSystem 1.35.0 brings only creatures that live in water, and the pick and its escorts keep that rule.
     internal static class NemesisMinibosses
     {
         private static readonly HashSet<ZDOID> Checked = new HashSet<ZDOID>();
         private static readonly Regex KilledPlayer = new Regex(@"^(.*\$SLS_Miniboss_postfix\d+) .+$", RegexOptions.Singleline);
         private static FieldInfo settings;
         private static PropertyInfo chanceChanges, creatureOps, action, available, bossSpawn, minions, killedPlayerName, recordedBiome, prefab, customName;
-        private static MethodInfo spawner, isAspect, isSpawnManaged, generateMinions, spawnOne;
+        private static MethodInfo spawner, isAspect, isSpawnManaged, generateMinions, spawnOne, livesInWater;
         private static string spawnMultiplied, marker;
         private static bool minibossOnly;
         // Spawn checks in progress: the creatures a spawn brings, such as a miniboss's escorts, are set up inside it.
@@ -64,7 +65,11 @@ namespace EpicLootProgressionFix
             prefab = AccessTools.Property(spawn, "Prefab");
             customName = AccessTools.Property(spawn, "CustomName");
             var manager = Named("StarLevelSystem.modules.NemesisSystem.NemesisMiniBossManager");
-            var select = AccessTools.Method(manager, "RandomlySelectAppropriateMiniboss", new[] { typeof(Heightmap.Biome) });
+            // 1.35.0 adds whether only creatures that live in water may come, and its test for one.
+            var select = AccessTools.Method(manager, "RandomlySelectAppropriateMiniboss", new[] { typeof(Heightmap.Biome), typeof(bool) }) ??
+                AccessTools.Method(manager, "RandomlySelectAppropriateMiniboss", new[] { typeof(Heightmap.Biome) });
+            bool water = select?.GetParameters().Length == 2;
+            livesInWater = water ? AccessTools.Method(manager, "LivesInWater", new[] { typeof(string) }) : null;
             generateMinions = AccessTools.Method(manager, "GenerateMinionsForBiome", new[] { typeof(Heightmap.Biome), typeof(int), typeof(int) });
             var remote = Named("StarLevelSystem.modules.NemesisSystem.NemesisRemoteSpawnControl");
             spawnOne = AccessTools.Method(remote, "SpawnNemesisSpawn");
@@ -75,6 +80,7 @@ namespace EpicLootProgressionFix
                 influence?.GetParameters().FirstOrDefault()?.ParameterType != typeof(Character) || available == null || bossSpawn?.PropertyType != spawn ||
                 minions == null || killedPlayerName?.PropertyType != typeof(string) || recordedBiome?.PropertyType != typeof(Heightmap.Biome) ||
                 prefab?.PropertyType != typeof(string) || customName?.PropertyType != typeof(string) || select?.ReturnType != miniboss ||
+                water && livesInWater?.ReturnType != typeof(bool) ||
                 generateMinions == null || spawnOne?.GetParameters().FirstOrDefault()?.ParameterType != spawn || spawnOne.GetParameters().Length != 7)
                 throw new InvalidOperationException("StarLevelSystem's Nemesis minibosses changed.");
             harmony.Patch(influence, prefix: new HarmonyMethod(typeof(NemesisMinibosses), nameof(MinibossFirst)));
@@ -119,9 +125,11 @@ namespace EpicLootProgressionFix
 
         // SLS's pick of a random pooled miniboss for a biome, by where its creature lives instead of where it killed. The
         // picked miniboss stays the pool's own, so SLS still removes it from every player's pool.
-        private static bool PickNative(Heightmap.Biome __0, ref object __result)
+        private static bool PickNative(Heightmap.Biome __0, object[] __args, ref object __result)
         {
-            var pool = ((IList)available.GetValue(settings.GetValue(null))).Cast<object>().Where(entry => bossSpawn.GetValue(entry) != null).ToList();
+            bool waterOnly = __args.Length > 1 && (bool)__args[1];
+            var pool = ((IList)available.GetValue(settings.GetValue(null))).Cast<object>()
+                .Where(entry => bossSpawn.GetValue(entry) != null && (!waterOnly || LivesInWater(bossSpawn.GetValue(entry)))).ToList();
             for (int index = pool.Count - 1; index > 0; index--)
             {
                 int other = UnityEngine.Random.Range(0, index + 1);
@@ -157,9 +165,12 @@ namespace EpicLootProgressionFix
             picked = null;
             if (__exception == null && generateMinions.Invoke(null, new object[] { biome, 1, 4 }) is IList escorts)
                 foreach (var escort in escorts)
-                    spawnOne.Invoke(null, new object[] { escort, __1, __2, __3, null, null, null });
+                    if (biome != Heightmap.Biome.Ocean || livesInWater == null || LivesInWater(escort))
+                        spawnOne.Invoke(null, new object[] { escort, __1, __2, __3, null, null, null });
             return __exception;
         }
+
+        private static bool LivesInWater(object spawn) => (bool)livesInWater.Invoke(null, new[] { prefab.GetValue(spawn) });
 
         // SLS's remote spawner places a pooled miniboss later, from a saved copy, for the biome it was picked for. The copy
         // follows the same rules as the pool's own miniboss.
