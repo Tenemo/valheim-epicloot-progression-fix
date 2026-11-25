@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -35,6 +37,8 @@ namespace EpicLootProgressionFix
                 transpiler: new HarmonyMethod(typeof(SummonOwnership), nameof(ShareSpiritLimit)));
             harmony.Patch(AccessTools.Method(typeof(Tameable), "UnsummonMaxInstances"),
                 transpiler: new HarmonyMethod(typeof(SummonOwnership), nameof(ExplainLimit)));
+            harmony.Patch(AccessTools.Method(typeof(Tameable), "UnsummonMaxInstances"),
+                transpiler: new HarmonyMethod(typeof(SummonOwnership), nameof(SkipReleaseCensusLog)));
             harmony.Patch(AccessTools.Method(typeof(SpawnAbility), nameof(SpawnAbility.Setup)),
                 prefix: new HarmonyMethod(typeof(SummonOwnership), nameof(RemoveSharedLimit)));
         }
@@ -50,10 +54,24 @@ namespace EpicLootProgressionFix
                 __instance.m_maxSpawned = 0;
         }
 
-        // The game's follower limit counts each creature name apart; all Spirit Caller animals count as one kind.
-        private static IEnumerable<CodeInstruction> ShareSpiritLimit(IEnumerable<CodeInstruction> instructions) =>
-            Transpilers.CallInstead(instructions, instruction => instruction.LoadsField(AccessTools.Field(typeof(Character), nameof(Character.m_name))),
-                AccessTools.Method(typeof(SummonOwnership), nameof(SummonKind)), 2, "The native summon-limit census changed.");
+        // The game's follower limit counts each creature name apart, and the names the summon lists as blockers; all Spirit
+        // Caller animals count as one kind. Valheim 1.0.30:
+        // if (character.m_name == m_character.m_name || m_character.m_summonNameBlockers.Contains(character.m_name)) ...
+        private static IEnumerable<CodeInstruction> ShareSpiritLimit(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            var name = AccessTools.Field(typeof(Character), nameof(Character.m_name));
+            var equality = AccessTools.Method(typeof(string), "op_Equality", new[] { typeof(string), typeof(string) });
+            var sites = Enumerable.Range(4, Math.Max(0, code.Count - 4)).Where(index => code[index].Calls(equality) && code[index - 1].LoadsField(name) &&
+                code[index - 2].LoadsField(AccessTools.Field(typeof(Tameable), "m_character")) && code[index - 3].IsLdarg(0) && code[index - 4].LoadsField(name)).ToList();
+            if (sites.Count != 1) throw new InvalidOperationException("The native summon-limit census changed.");
+            foreach (int index in new[] { sites[0] - 4, sites[0] - 1 })
+            {
+                code[index].opcode = OpCodes.Call;
+                code[index].operand = AccessTools.Method(typeof(SummonOwnership), nameof(SummonKind));
+            }
+            return code;
+        }
 
         private static string SummonKind(Character character) =>
             StaffFor(GameFields.CharacterView(character)?.GetZDO()) == SpiritStaff ? SpiritStaff : character.m_name;
@@ -63,6 +81,26 @@ namespace EpicLootProgressionFix
         private static IEnumerable<CodeInstruction> ExplainLimit(IEnumerable<CodeInstruction> instructions) =>
             Transpilers.CallInstead(instructions, instruction => instruction.LoadsField(AccessTools.Field(typeof(Tameable), nameof(Tameable.m_maxSummonReached))),
                 AccessTools.Method(typeof(SummonOwnership), nameof(LimitNotice)), 1, "The native summon-limit notice changed.");
+
+        // Each census also formats every loaded character's name into a developer log line, which ZLog.DevLog writes only in
+        // a development build. That line is built only when it is written; the names come from UnityEngine.Object.ToString,
+        // which Character, Humanoid and Player don't override, and the blocker list is never null, so nothing else changes.
+        private static IEnumerable<CodeInstruction> SkipReleaseCensusLog(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            var code = instructions.ToList();
+            int start = code.FindIndex(instruction => instruction.opcode == OpCodes.Ldstr && instruction.operand is string text && text.StartsWith("Summon Name: {0}", StringComparison.Ordinal));
+            var log = AccessTools.Method(typeof(ZLog), nameof(ZLog.DevLog));
+            int end = code.FindIndex(instruction => instruction.Calls(log));
+            if (start < 0 || end <= start || end + 1 >= code.Count || code.FindLastIndex(instruction => instruction.Calls(log)) != end ||
+                code.Skip(start).Take(end - start + 1).Any(instruction => instruction.labels.Count > 0 && instruction != code[start] || instruction.Branches(out _)))
+                throw new InvalidOperationException("The native summon-limit log changed.");
+            var skip = generator.DefineLabel();
+            code[end + 1].labels.Add(skip);
+            var check = new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Debug), nameof(Debug.isDebugBuild)));
+            check.MoveLabelsFrom(code[start]);
+            code.InsertRange(start, new[] { check, new CodeInstruction(OpCodes.Brfalse, skip) });
+            return code;
+        }
 
         private static string LimitNotice(Tameable tame)
         {
