@@ -167,11 +167,41 @@ namespace EpicLootProgressionFix
                 ReportPlaced(point);
             }
             callback?.Invoke(found, point);
-            // EpicLoot's callback redraws only the Available list, so the accepted bounty showed under Active only once the
-            // trader was opened again. Claiming and abandoning redraw every list; so does an accept now.
             var panel = found && StoreGui.IsVisible() ? MerchantPanel.Instance : null;
-            if (panel) panel.RefreshAll();
+            if (panel) ShowAccepted(panel);
         }
+
+        // The isolated test client sets true to compare with redrawing every list.
+        internal static bool RedrawAll;
+
+        // EpicLoot's callback redraws only the Available list, so the accepted bounty showed under Active only once the trader
+        // was opened again. The Active list is redrawn too, and the shop lists, which an accept cannot change, lose their
+        // selection as a redraw of every list would; redrawing them took 120-250 ms with a long bounty list.
+        private static void ShowAccepted(MerchantPanel panel)
+        {
+            if (RedrawAll) { panel.RefreshAll(); return; }
+            var currencies = panel.GetPlayerCurrencies();
+            var failed = FailedPanels(panel);
+            for (int index = 0; index < panel.Panels.Count; index++)
+            {
+                if (failed.Contains(index)) continue;
+                var list = panel.Panels[index];
+                try
+                {
+                    if (list is ClaimableBountiesListPanel) list.RefreshItems(currencies);
+                    else if (!(list is AvailableBountiesListPanel)) list.ClearSelection();
+                    list.RefreshButton(currencies);
+                }
+                catch (Exception error)
+                {
+                    failed.Add(index);
+                    log.LogError($"Redrawing the trader's {list.GetType().Name} after an accept failed; it stays as it is until the trader is opened again.\n{error}");
+                }
+            }
+        }
+
+        private static readonly AccessTools.FieldRef<MerchantPanel, HashSet<int>> FailedPanels =
+            AccessTools.FieldRefAccess<MerchantPanel, HashSet<int>>("_failedPanels");
 
         // This player's own open bounties and unfound treasure, which a slow reply cannot hide, then everyone's from the server.
         private static IEnumerator CollectSpots(AdventureSaveData saveData, List<Vector2> spots, string what)
