@@ -16,7 +16,7 @@ namespace EpicLootProgressionFix
     // wait for the owning game's reply; rejected placements return the one charged item to its bag or chest.
     // An owner that does not reply within five seconds ends the batch, and its late reply is ignored: the native game
     // never refunds an addition either, and collected food it spawns stays on the ground. Whoever collects gets the craft
-    // credit, on every station: the game gives it to the station's owner, which runs the collection for everyone.
+    // credit, on every station: the game gives it to the player who added the item, and only on stations that record a crafter.
     [HarmonyPatch]
     internal static class BulkCooking
     {
@@ -335,10 +335,31 @@ namespace EpicLootProgressionFix
             collector = 0L;
         }
 
+        // The game credits the player who added the item on a station that records its crafter, and nobody on the others.
+        // Whoever collects gets the credit instead, once per item; the item still names the player who added it.
         [HarmonyTranspiler, HarmonyPatch(typeof(CookingStation), "SpawnItem")]
-        private static IEnumerable<CodeInstruction> CreditCollector(IEnumerable<CodeInstruction> instructions) =>
-            Transpilers.CallInstead(instructions, x => x.Calls(CraftCredit), AccessTools.Method(typeof(BulkCooking), nameof(Credit)), 1,
-                "CookingStation's craft credit changed.");
+        private static IEnumerable<CodeInstruction> CreditCollector(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            var send = AccessTools.Method(typeof(ZNetView), nameof(ZNetView.InvokeRPC), new[] { typeof(long), typeof(string), typeof(object[]) });
+            int name = code.FindIndex(x => x.opcode == OpCodes.Ldstr && x.operand as string == "RPC_SetCrafterStat");
+            int call = code.FindIndex(x => x.Calls(send));
+            if (name < 0 || call < name || code.FindLastIndex(x => x.Calls(send)) != call || code.Any(x => x.Calls(CraftCredit)))
+                throw new InvalidOperationException("CookingStation's craft credit changed.");
+            code[call].opcode = OpCodes.Call;
+            code[call].operand = AccessTools.Method(typeof(BulkCooking), nameof(SkipAdderCredit));
+            return code;
+        }
+
+        private static void SkipAdderCredit(ZNetView view, long target, string method, object[] parameters) { }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(CookingStation), "SpawnItem")]
+        private static void CreditCollection(string name)
+        {
+            var prefab = ObjectDB.instance.GetItemPrefab(name);
+            var drop = prefab ? prefab.GetComponent<ItemDrop>() : null;
+            if (drop) Credit(Game.instance.GetPlayerProfile(), drop.m_itemData.m_shared.m_name, 1f, false);
+        }
 
         private static void Credit(PlayerProfile profile, string item, float amount, bool cheated)
         {
