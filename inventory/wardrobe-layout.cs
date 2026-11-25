@@ -50,6 +50,10 @@ namespace EpicLootProgressionFix
             {
                 if (axis == RectTransform.Axis.Vertical && shaped && root == shaped.m_gridRoot &&
                     InventoryGui.instance && IsWardrobe(InventoryGui.instance, GridInventory(shaped))) return;
+                // EquipmentAndQuickSlots sizes the bag to its visible rows after every update; the bag gets that height at once.
+                if (EquipmentAndQuickSlots.FinalBagHeight && axis == RectTransform.Axis.Vertical && EquipmentAndQuickSlots.VisibleRows != null &&
+                    InventoryGui.instance && root == InventoryGui.instance.m_playerGrid.m_gridRoot && Player.m_localPlayer != null)
+                    size = EquipmentAndQuickSlots.VisibleRows() * InventoryGui.instance.m_playerGrid.m_elementSpace;
                 root.SetSizeWithCurrentAnchors(axis, size);
             }
 

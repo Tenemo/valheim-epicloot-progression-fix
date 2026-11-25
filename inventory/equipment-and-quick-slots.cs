@@ -13,6 +13,8 @@ namespace EpicLootProgressionFix
     internal static class EquipmentAndQuickSlots
     {
         internal static Func<int> VisibleRows;
+        // The isolated test client sets false to compare the bag's height written by the game and then by EquipmentAndQuickSlots.
+        internal static bool FinalBagHeight = true;
         private static Func<string, string> slotInfo;
         private static MethodInfo quickSlots, shortcut, fits;
         private static PropertyInfo active, cell;
