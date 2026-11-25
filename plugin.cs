@@ -66,7 +66,7 @@ namespace EpicLootProgressionFix
             { SkilledCarryWeight, new[] { new System.Version("1.6.1") } },
             { QuickCart, new[] { new System.Version("1.0.1") } },
             { AzuCraftyBoxes, new[] { new System.Version("1.8.28") } },
-            { ComfortMe, new[] { new System.Version("1.3.1") } },
+            { ComfortMe, new[] { new System.Version("1.3.1"), new System.Version("1.4.0") } },
             { AmmoCount, new[] { new System.Version("0.5.1") } },
             { NoSmokeStayLit, new[] { new System.Version("2.4.4") } },
             { BetterUi, new[] { new System.Version("2.5.14") } },
