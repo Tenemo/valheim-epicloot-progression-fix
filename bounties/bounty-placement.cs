@@ -167,11 +167,41 @@ namespace EpicLootProgressionFix
                 ReportPlaced(point);
             }
             callback?.Invoke(found, point);
-            // EpicLoot's callback redraws only the Available list, so the accepted bounty showed under Active only once the
-            // trader was opened again. Claiming and abandoning redraw every list; so does an accept now.
             var panel = found && StoreGui.IsVisible() ? MerchantPanel.Instance : null;
-            if (panel) panel.RefreshAll();
+            if (panel) ShowAccepted(panel);
         }
+
+        // The isolated test client sets true to compare with redrawing every list.
+        internal static bool RedrawAll;
+
+        // EpicLoot's callback redraws only the Available list, so the accepted bounty showed under Active only once the trader
+        // was opened again. The Active list is redrawn too, and the shop lists, which an accept cannot change, lose their
+        // selection as a redraw of every list would; redrawing them took 120-250 ms with a long bounty list.
+        private static void ShowAccepted(MerchantPanel panel)
+        {
+            if (RedrawAll) { panel.RefreshAll(); return; }
+            var currencies = panel.GetPlayerCurrencies();
+            var failed = FailedPanels(panel);
+            for (int index = 0; index < panel.Panels.Count; index++)
+            {
+                if (failed.Contains(index)) continue;
+                var list = panel.Panels[index];
+                try
+                {
+                    if (list is ClaimableBountiesListPanel) list.RefreshItems(currencies);
+                    else if (!(list is AvailableBountiesListPanel)) list.ClearSelection();
+                    list.RefreshButton(currencies);
+                }
+                catch (Exception error)
+                {
+                    failed.Add(index);
+                    log.LogError($"Redrawing the trader's {list.GetType().Name} after an accept failed; it stays as it is until the trader is opened again.\n{error}");
+                }
+            }
+        }
+
+        private static readonly AccessTools.FieldRef<MerchantPanel, HashSet<int>> FailedPanels =
+            AccessTools.FieldRefAccess<MerchantPanel, HashSet<int>>("_failedPanels");
 
         // This player's own open bounties and unfound treasure, which a slow reply cannot hide, then everyone's from the server.
         private static IEnumerator CollectSpots(AdventureSaveData saveData, List<Vector2> spots, string what)
@@ -222,12 +252,13 @@ namespace EpicLootProgressionFix
             band(biome, out float min, out float max);
             float[] radius = radii(cells), x = eastings(cells), z = northings(cells);
             int first = LowerBound(radius, min), count = UpperBound(radius, max) - first;
+            var nearest = new SpotIndex(spots);
             var clearance = new float[Math.Max(count, 0)];
             var clear = new List<int>();
             for (int i = 0; i < count; i++)
             {
                 if (i > 0 && i % CellsPerFrame == 0) yield return null;
-                clearance[i] = Clearance(new Vector2(x[first + i], z[first + i]), spots);
+                clearance[i] = nearest.Clearance(new Vector2(x[first + i], z[first + i]));
                 if (clearance[i] >= Spacing) clear.Add(i);
             }
             // Trying the clear cells in random order and keeping the first suitable one gives each of them the same chance.
@@ -239,9 +270,9 @@ namespace EpicLootProgressionFix
                 var cell = new Vector2(x[first + i], z[first + i]);
                 if (Suitable(biome, cell, min, max, true, out var center))
                 {
-                    var point = Refine(biome, cell, center, min, max, true, spots, Spacing);
+                    var point = Refine(biome, cell, center, min, max, true, nearest, Spacing);
                     log.LogInfo($"Placed a {biome} {what} at ({point.x:0}, {point.z:0}), {Flat(point).magnitude:0} m from the world center and " +
-                        $"{Describe(Clearance(Flat(point), spots))} from the nearest of {spots.Count} open bounty and treasure spots; {clear.Count} of {count} band cells were clear.");
+                        $"{Describe(nearest.Clearance(Flat(point)))} from the nearest of {spots.Count} open bounty and treasure spots; {clear.Count} of {count} band cells were clear.");
                     onComplete(true, point);
                     yield break;
                 }
@@ -252,8 +283,8 @@ namespace EpicLootProgressionFix
             {
                 var cell = new Vector2(x[first + mixed], z[first + mixed]);
                 Suitable(biome, cell, min, max, false, out var center);
-                var point = Refine(biome, cell, center, min, max, false, spots, Spacing);
-                log.LogInfo($"Placed a {biome} {what} at ({point.x:0}, {point.z:0}) in a mixed-biome zone, {Describe(Clearance(Flat(point), spots))} from the nearest open spot.");
+                var point = Refine(biome, cell, center, min, max, false, nearest, Spacing);
+                log.LogInfo($"Placed a {biome} {what} at ({point.x:0}, {point.z:0}) in a mixed-biome zone, {Describe(nearest.Clearance(Flat(point)))} from the nearest open spot.");
                 onComplete(true, point);
                 yield break;
             }
@@ -283,9 +314,9 @@ namespace EpicLootProgressionFix
                 if (++checks % ChecksPerFrame == 0) yield return null;
                 var cell = new Vector2(x[first + i], z[first + i]);
                 if (!Suitable(biome, cell, min, max, false, out var center)) continue;
-                var point = Refine(biome, cell, center, min, max, false, spots, needed);
+                var point = Refine(biome, cell, center, min, max, false, nearest, needed);
                 log.LogWarning($"No suitable {biome} cell in the {min:0}-{max:0} m band is {Spacing:0} m from all {spots.Count} open bounty and treasure spots; " +
-                    $"placed this {what} at ({point.x:0}, {point.z:0}), {Clearance(Flat(point), spots):0} m from the nearest, among {roomy.Count} cells at least " +
+                    $"placed this {what} at ({point.x:0}, {point.z:0}), {nearest.Clearance(Flat(point)):0} m from the nearest, among {roomy.Count} cells at least " +
                     $"{needed:0} m clear; the clearest is {clearest:0} m.");
                 onComplete(true, point);
                 yield break;
@@ -303,14 +334,14 @@ namespace EpicLootProgressionFix
         }
 
         // Like EpicLoot, move up to half a cell away from the cell's center, staying at least needed from the open spots.
-        private static Vector3 Refine(Heightmap.Biome biome, Vector2 cell, Vector3 center, float min, float max, bool ownZone, List<Vector2> spots,
+        private static Vector3 Refine(Heightmap.Biome biome, Vector2 cell, Vector3 center, float min, float max, bool ownZone, SpotIndex spots,
             float needed)
         {
             float reach = cellSize() * 0.5f;
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 var candidate = cell + UnityEngine.Random.insideUnitCircle * reach;
-                if (Clearance(candidate, spots) >= needed && Suitable(biome, candidate, min, max, ownZone, out var point)) return point;
+                if (spots.Clearance(candidate) >= needed && Suitable(biome, candidate, min, max, ownZone, out var point)) return point;
             }
             return center;
         }
@@ -322,11 +353,83 @@ namespace EpicLootProgressionFix
             return check(biome, candidate, min, max, true, ownZone, ref tried, out point);
         }
 
-        private static float Clearance(Vector2 point, List<Vector2> spots)
+        // The isolated test client sets true to compare every clearance with every open spot.
+        internal static bool CompareAll;
+
+        // The open spots in square cells, so the distance from a point to the nearest spot is found in the few cells around it
+        // instead of from every spot: a crowded world has about 1,350 of them, and a placement asks for thousands of band cells.
+        // Each distance is computed as before and the same smallest one is returned.
+        private sealed class SpotIndex
         {
-            float nearest = float.PositiveInfinity;
-            foreach (var spot in spots) nearest = Math.Min(nearest, (spot - point).sqrMagnitude);
-            return Mathf.Sqrt(nearest);
+            private const float Size = 256f;
+            // Spots spread over more cells than this, about 65 km square, are compared one by one.
+            private const int MostCells = 1 << 16;
+            private readonly List<Vector2> spots;
+            private readonly List<Vector2>[] cells;
+            private readonly int left, bottom, right, top;
+
+            internal SpotIndex(List<Vector2> spots)
+            {
+                this.spots = spots;
+                if (spots.Count == 0) return;
+                left = bottom = int.MaxValue;
+                right = top = int.MinValue;
+                foreach (var spot in spots)
+                {
+                    int column = Cell(spot.x), row = Cell(spot.y);
+                    left = Math.Min(left, column); right = Math.Max(right, column);
+                    bottom = Math.Min(bottom, row); top = Math.Max(top, row);
+                }
+                long width = (long)right - left + 1, height = (long)top - bottom + 1;
+                if (width * height > MostCells) return;
+                cells = new List<Vector2>[width * height];
+                foreach (var spot in spots)
+                {
+                    int at = At(Cell(spot.x), Cell(spot.y));
+                    (cells[at] ?? (cells[at] = new List<Vector2>())).Add(spot);
+                }
+            }
+
+            private static int Cell(float coordinate) => (int)Math.Floor(coordinate / (double)Size);
+
+            private int At(int column, int row) => (row - bottom) * (right - left + 1) + column - left;
+
+            internal float Clearance(Vector2 point)
+            {
+                float nearest = float.PositiveInfinity;
+                if (cells == null || CompareAll)
+                {
+                    foreach (var spot in spots) nearest = Math.Min(nearest, (spot - point).sqrMagnitude);
+                    return Mathf.Sqrt(nearest);
+                }
+                // Rings of cells around the point's own, outwards. Every spot in ring r is more than r - 1 cells away, so the search
+                // ends once the nearest spot found is closer than that, with a metre to spare for rounding.
+                int x = Cell(point.x), z = Cell(point.y);
+                int first = Math.Max(Math.Max(left - x, x - right), Math.Max(bottom - z, z - top));
+                int last = Math.Max(Math.Max(x - left, right - x), Math.Max(z - bottom, top - z));
+                for (int ring = Math.Max(first, 0); ring <= last; ring++)
+                {
+                    double clear = (ring - 1) * (double)Size - 1.0;
+                    if (clear > 0 && nearest < clear * clear) break;
+                    for (int row = Math.Max(z - ring, bottom); row <= Math.Min(z + ring, top); row++)
+                    {
+                        bool edge = row == z - ring || row == z + ring;
+                        for (int column = Math.Max(x - ring, left); column <= Math.Min(x + ring, right); column++)
+                        {
+                            // Inside the ring's top and bottom rows only its two ends belong to it.
+                            if (!edge && column != x - ring && column != x + ring)
+                            {
+                                if (column > x - ring) column = x + ring - 1;
+                                continue;
+                            }
+                            var cell = cells[At(column, row)];
+                            if (cell == null) continue;
+                            foreach (var spot in cell) nearest = Math.Min(nearest, (spot - point).sqrMagnitude);
+                        }
+                    }
+                }
+                return Mathf.Sqrt(nearest);
+            }
         }
 
         private static string Describe(float clearance) => float.IsPositiveInfinity(clearance) ? "any distance" : $"{clearance:0} m";
