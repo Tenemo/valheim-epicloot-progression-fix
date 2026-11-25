@@ -34,10 +34,11 @@ namespace EpicLootProgressionFix
                     itemData.m_shared.m_useDurability = true;
                 }
                 // As EpicLoot does, "Health Critical Enchantments" off keeps those effects from rolling; runes still read them.
+                AffixReplacements.Retained retained = null;
                 __result = MagicItemEffectDefinitions.AllDefinitions.Values.Where(definition =>
                     definition.CheckRequirements(itemData, magicItem, checklootroll, checkaugment, checkruneroll)
                     && !EnchantCostsHelper.EffectIsDeprecated(definition)
-                    && AffixReplacements.PreservesRequirements(itemData, magicItem, definition, removed?.EffectType)
+                    && AffixReplacements.PreservesRequirements(itemData, retained ??= new AffixReplacements.Retained(itemData, magicItem, removed?.EffectType), definition)
                     && EnchantmentApplicability.DeadReason(itemData, magicItem, definition.Type) == null
                     && (checkruneroll || ModifyWithLowHealth.MayRoll(definition.Type))).ToList();
             }

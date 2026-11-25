@@ -93,20 +93,34 @@ namespace EpicLootProgressionFix
 
         // Check prerequisites against the resulting item, including effects retained in other slots and socketed effects. A
         // retained effect whose prerequisite was already missing before the replacement stays dormant either way, so it cannot
-        // reject an unrelated replacement.
-        internal static bool PreservesRequirements(ItemDrop.ItemData item, MagicItem magicItem, MagicItemEffectDefinition candidate,
-            string replacedType)
+        // reject an unrelated replacement. What the item keeps is the same for every candidate of one effect pool, so it is
+        // read once per pool.
+        internal sealed class Retained
         {
-            var kept = magicItem.Effects.Select(effect => effect.EffectType).ToList();
-            var socketed = magicItem.GetSocketedEffects().Select(effect => effect.EffectType).ToList();
-            var after = new HashSet<string>(kept.Concat(socketed)) { candidate.Type };
-            var before = new HashSet<string>(kept.Concat(socketed));
-            if (replacedType != null) before.Add(replacedType);
-            if (!Satisfied(item, candidate.Type, after)) return false;
-            // Etching retains socketed runes; augmentation calls this with no sockets.
-            var retained = kept.Concat(magicItem.Sockets.Where(socket => socket?.Effect != null &&
-                socket.ShardType == EpicLoot.ShardStones.ShardType.None).Select(socket => socket.Effect.EffectType)).Distinct();
-            return retained.All(effectType => Satisfied(item, effectType, after) || !Satisfied(item, effectType, before));
+            internal readonly HashSet<string> Present, Before;
+            // The retained effects whose prerequisites hold before the replacement; only they can reject a candidate.
+            internal readonly List<string> Satisfied = new List<string>();
+
+            internal Retained(ItemDrop.ItemData item, MagicItem magicItem, string replacedType)
+            {
+                var kept = magicItem.Effects.Select(effect => effect.EffectType).ToList();
+                var socketed = magicItem.GetSocketedEffects().Select(effect => effect.EffectType).ToList();
+                Present = new HashSet<string>(kept.Concat(socketed));
+                Before = new HashSet<string>(Present);
+                if (replacedType != null) Before.Add(replacedType);
+                // Etching retains socketed runes; augmentation calls this with no sockets.
+                foreach (var effectType in kept.Concat(magicItem.Sockets.Where(socket => socket?.Effect != null &&
+                    socket.ShardType == EpicLoot.ShardStones.ShardType.None).Select(socket => socket.Effect.EffectType)).Distinct())
+                    if (AffixReplacements.Satisfied(item, effectType, Before, null)) Satisfied.Add(effectType);
+            }
+        }
+
+        internal static bool PreservesRequirements(ItemDrop.ItemData item, Retained retained, MagicItemEffectDefinition candidate)
+        {
+            if (!Satisfied(item, candidate.Type, retained.Present, candidate.Type)) return false;
+            foreach (var effectType in retained.Satisfied)
+                if (!Satisfied(item, effectType, retained.Present, candidate.Type)) return false;
+            return true;
         }
 
         // Socketed Bloodletting makes attacks cost health as the rolled one does, so EpicLoot's item check counts it too.
@@ -129,7 +143,8 @@ namespace EpicLootProgressionFix
             }
         }
 
-        private static bool Satisfied(ItemDrop.ItemData item, string effectType, HashSet<string> present)
+        // The prerequisites with the given effects present, and the added one if any.
+        private static bool Satisfied(ItemDrop.ItemData item, string effectType, HashSet<string> present, string added)
         {
             if (!MagicItemEffectDefinitions.TryGet(effectType, out var definition)) return true;
             var requirements = definition.Requirements;
@@ -138,9 +153,9 @@ namespace EpicLootProgressionFix
             // Bloodletting makes attacks cost health whether it is rolled or socketed.
             bool usesHealth = primaryAttack.m_attackHealth > 0f || secondaryAttack.m_attackHealth > 0f ||
                 primaryAttack.m_attackHealthPercentage > 0f || secondaryAttack.m_attackHealthPercentage > 0f ||
-                present.Contains(MagicEffectType.Bloodlust);
+                added == MagicEffectType.Bloodlust || present.Contains(MagicEffectType.Bloodlust);
             if (requirements.ItemUsesHealthOnAttack.HasValue && requirements.ItemUsesHealthOnAttack.Value != usesHealth) return false;
-            return requirements.MustHaveEffectTypes.All(required => present.Contains(required) ||
+            return requirements.MustHaveEffectTypes.All(required => required == added || present.Contains(required) ||
                 required == MagicEffectType.Throwable && item.m_shared.m_skillType == Skills.SkillType.Spears);
         }
     }
