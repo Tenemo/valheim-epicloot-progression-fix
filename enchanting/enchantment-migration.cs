@@ -290,13 +290,14 @@ namespace EpicLootProgressionFix
                 ZDOExtraData.GetData(id, out _, out _, out _, out _, out _, out var texts, out var arrays, out _);
                 string location = "world object " + id + " (" + (ZNetScene.instance.GetPrefab(data.GetPrefab())?.name ?? data.GetPrefab().ToString()) +
                     " at " + data.GetPosition().ToString("F0") + ")";
-                foreach (var pair in arrays) PlanRecord(pass, data, location, pair.Key, pair.Value);
+                for (int index = 0; index < arrays.Count; index++) PlanRecord(pass, data, location, arrays[index].Key, arrays[index].Value);
                 // ItemDataManager, which AzuCraftyBoxes embeds, copies a waking drop's default custom data into the item fields
                 // from before itemData. The game reads a drop only from itemData, so these copies are never loaded and stay.
                 var copies = new HashSet<int>(Enumerable.Range(0, Math.Max(0, data.GetInt(ZDOVars.s_dataCount)))
                     .SelectMany(index => new[] { ("data_" + index).GetStableHashCode(), ("data__" + index).GetStableHashCode() }));
-                foreach (var pair in texts)
+                for (int index = 0; index < texts.Count; index++)
                 {
+                    var pair = texts[index];
                     if (!Holds(pair.Value)) continue;
                     if (copies.Contains(pair.Key)) pass.UnusedCopies++;
                     else pass.Block(location, "a text field holds enchanted items in a format this repair does not know");
