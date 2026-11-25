@@ -1,3 +1,9 @@
+# 1.41.1
+
+- Works with Valheim 1.0.30.
+- Binding an animal to Fylgja's Bond and StarLevelSystem's location resets work again on Valheim 1.0.30.
+- The enchanting table's lists and tooltips, weapon tooltips, the bounty board, chest search and crafting from nearby chests do less work each frame, and a world you leave no longer stays in memory through the enchanting window.
+
 # 1.41.0
 
 - E on a kiln, smelter, oven, fire, cooking station, fermenter, turret, item stand, armor stand, door or chest works when nobody's game runs it or the game that did has left. Before, the item left your bag and nothing happened, the door stayed shut or the chest didn't open.
