@@ -314,6 +314,17 @@ namespace EpicLootProgressionFix
             if (tracker.waiting || tracker.builtWithDetails != MagicItem.ShowEffectDetails) tracker.Build();
         }
 
+        // A left world's rows are destroyed with it and would stay queued until a table opens again, with their lists; a fresh
+        // start has none waiting.
+        internal static void ForgetDestroyed()
+        {
+            if (Pending.Count == 0) return;
+            var live = new List<EnchantingTooltipDetails>();
+            foreach (var tracker in Pending) if (tracker != null) live.Add(tracker);
+            Pending.Clear();
+            foreach (var tracker in live) Pending.Enqueue(tracker);
+        }
+
         // Rows build in list order while the table is open, at least one a frame. Rows on a hidden tab or filtered out
         // wait for their hover; switching tabs fills that tab's list again.
         internal static void BuildWaiting(EnchantingTableUI table)
@@ -337,6 +348,10 @@ namespace EpicLootProgressionFix
     {
         [HarmonyPatch(typeof(UITooltip), nameof(UITooltip.OnHoverStart)), HarmonyPrefix]
         private static void Hovered(UITooltip __instance) => EnchantingTooltipDetails.BuildOnHover(__instance);
+
+        // The start menu comes up after the left world's objects are destroyed.
+        [HarmonyPatch(typeof(FejdStartup), "Awake"), HarmonyPostfix]
+        private static void MenuShown() => EnchantingTooltipDetails.ForgetDestroyed();
 
         [HarmonyPatch(typeof(EnchantingTableUI), nameof(EnchantingTableUI.Update)), HarmonyPostfix]
         private static void TableUpdated(EnchantingTableUI __instance) => EnchantingTooltipDetails.BuildWaiting(__instance);

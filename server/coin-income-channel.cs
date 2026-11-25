@@ -52,6 +52,14 @@ namespace EpicLootProgressionFix
                 });
         }
 
+        // At the start menu the left world's network is destroyed and kept here only for the comparisons above, which take a
+        // destroyed network for none; a fresh start has none, and the next network replaces it the same way.
+        [HarmonyPatch(typeof(FejdStartup), "Awake"), HarmonyPostfix]
+        private static void MenuShown()
+        {
+            if (!network) network = null;
+        }
+
         internal static void Tick()
         {
             if (!Enabled || ZNet.instance == null) return;
