@@ -1,8 +1,12 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using BepInEx.Bootstrap;
+using BepInEx.Configuration;
 using EpicLoot;
+using EpicLoot.GatedItemType;
 using EpicLoot.ShardStones;
 using HarmonyLib;
 using UnityEngine;
@@ -15,6 +19,8 @@ namespace EpicLootProgressionFix
         private static bool queued, repairing;
         // Off checks drops without EpicLoot data too; only drivers switch it.
         internal static bool SkipPlainDrops = true;
+        // Off checks a drop again even when its EpicLoot text is unchanged; only drivers switch it.
+        internal static bool RememberCheckedDrops = true;
         private static readonly HashSet<string> RefreshedEffects = new HashSet<string> {
             MagicEffectType.UseAdrenalineAsStamina, MagicEffectType.PerfectDodgeGivesSpeed, MagicEffectType.RestingHealthRegen,
             MagicEffectType.IncreaseMiningDrop, MagicEffectType.IncreaseTreeDrop,
@@ -170,18 +176,64 @@ namespace EpicLootProgressionFix
         [HarmonyPatch(typeof(ItemDrop), "SlowUpdate"), HarmonyPostfix]
         private static void GroundUpdated(ItemDrop __instance) => GroundItem(__instance);
 
-        // Runs on every load and slow update of every drop, as when auto pickup checks a harvest's drops each physics step, so a
-        // drop without EpicLoot data, which has no sockets to repair, returns first.
+        // What an owned drop was last checked with and found to need nothing: its EpicLoot text as loaded and as EpicLoot
+        // rewrote it while reading, its quality and stack, and the EpicLoot configuration at the time.
+        private sealed class CheckedDrop { internal string Loaded, Read; internal int Quality, Stack, Configuration = -1; }
+        private static readonly ConditionalWeakTable<ItemDrop.ItemData, CheckedDrop> CheckedDrops = new ConditionalWeakTable<ItemDrop.ItemData, CheckedDrop>();
+        private static int configuration;
+        private static bool watchingSettings;
+
+        // The server's EpicLoot configs and synced settings replace the local ones after joining.
+        [HarmonyPatch(typeof(MagicItemEffectDefinitions), nameof(MagicItemEffectDefinitions.Initialize)), HarmonyPostfix]
+        private static void EffectsChanged() => configuration++;
+
+        [HarmonyPatch(typeof(Shards), nameof(Shards.InitializeShardDefinitions)), HarmonyPostfix]
+        private static void ShardsChanged() => configuration++;
+
+        [HarmonyPatch(typeof(GatedItemTypeHelper), nameof(GatedItemTypeHelper.Initialize)), HarmonyPostfix]
+        private static void ItemTypesChanged() => configuration++;
+
+        private static void SettingChanged(object sender, SettingChangedEventArgs arguments) => configuration++;
+
+        // EpicLoot's settings, such as its shard stacking mode, which the server syncs after joining.
+        private static void WatchSettings()
+        {
+            if (watchingSettings) return;
+            watchingSettings = true;
+            Chainloader.PluginInfos[EpicLoot.EpicLoot.PluginId].Instance.Config.SettingChanged += SettingChanged;
+        }
+
+        // Runs on every load and slow update of every drop, as when auto pickup checks the drops in reach each physics step, so
+        // a drop without EpicLoot data, which has no sockets to repair, returns first. A moving owned drop loads new data every
+        // frame, whose EpicLoot text is a new string that EpicLoot would parse again, so a drop whose text, quality, stack and
+        // configuration are unchanged since a check that found nothing to do returns before reading its magic.
         private static void GroundItem(ItemDrop __instance)
         {
-            if ((SkipPlainDrops && !MagicItemData.HasMagicData(__instance.m_itemData)) || !Ready || repairing) return;
+            var item = __instance.m_itemData;
+            string loaded = MagicItemData.RawOf(item);
+            if ((SkipPlainDrops && loaded == null) || !Ready || repairing) return;
             var view = __instance.GetComponent<ZNetView>();
             if (view == null || !view.IsValid() || !view.IsOwner()) return;
+            WatchSettings();
+            var checkedDrop = CheckedDrops.GetValue(item, _ => new CheckedDrop());
+            if (RememberCheckedDrops && checkedDrop.Configuration == configuration && checkedDrop.Quality == item.m_quality &&
+                checkedDrop.Stack == item.m_stack && (string.Equals(loaded, checkedDrop.Loaded, StringComparison.Ordinal) ||
+                string.Equals(loaded, checkedDrop.Read, StringComparison.Ordinal))) return;
             repairing = true;
             try
             {
-                int returned = Repair(__instance.m_itemData, null, __instance.transform.position + Vector3.up);
-                if (RefreshValues(__instance.m_itemData) || returned > 0) SaveDrop(__instance);
+                int returned = Repair(item, null, __instance.transform.position + Vector3.up);
+                if (RefreshValues(item) || returned > 0)
+                {
+                    SaveDrop(__instance);
+                    checkedDrop.Configuration = -1;
+                    return;
+                }
+                checkedDrop.Loaded = loaded;
+                checkedDrop.Read = MagicItemData.RawOf(item);
+                checkedDrop.Quality = item.m_quality;
+                checkedDrop.Stack = item.m_stack;
+                checkedDrop.Configuration = configuration;
             }
             finally { repairing = false; }
         }
