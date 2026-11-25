@@ -240,8 +240,33 @@ namespace EpicLootProgressionFix
             catch (Exception error) { ReportFailure("Dyrr refusal reason failed: " + error.GetBaseException().Message); }
 
             // Protects DiscordConnector's records independently of the EpicLoot gameplay patches.
-            try { Run(typeof(DiscordConnectorRecords), patches => DiscordConnectorRecords.Initialize(patches, Logger)); integrations.Apply(durableOnly: true); }
+            try { Run(typeof(DiscordConnectorRecords), patches => DiscordConnectorRecords.Initialize(patches, Logger)); }
             catch (Exception error) { ReportFailure("DiscordConnector records flush failed: " + error.GetBaseException().Message); }
+
+            // stop-server.bat needs the verified-shutdown service, and DiscordBot's integration keeps its startup help out of the
+            // channel, even when the gameplay patches cannot initialize.
+            try { Run(typeof(CharacterCheckpoints), patches => CharacterCheckpoints.Initialize(patches, Logger, this)); }
+            catch (Exception error) { ReportFailure("Character checkpoints and verified shutdown failed: " + error.GetBaseException().Message); }
+            try
+            {
+                Run(typeof(DiscordBot), patches => DiscordBot.Initialize());
+                Run(typeof(DeathFeedWithoutEmbed), patches => DeathFeedWithoutEmbed.Initialize(patches));
+                Run(typeof(DiscordOnlyNotifications), patches => DiscordOnlyNotifications.Initialize(patches));
+                Run(typeof(DiscordMentions), patches => DiscordMentions.Initialize(patches));
+                Run(typeof(DiscordStartupHelp), patches => DiscordStartupHelp.Initialize(patches));
+                Run(typeof(DiscordGatewayMessages), patches => DiscordGatewayMessages.Initialize(patches, Logger));
+                Run(typeof(DiscordPlayerStatus), patches => DiscordPlayerStatus.Initialize(patches, Logger));
+                Run(typeof(AchievementAnnouncements), patches => AchievementAnnouncements.Initialize(patches, Logger));
+            }
+            catch (Exception error) { ReportFailure("DiscordBot integration failed: " + error.GetBaseException().Message); }
+            try
+            {
+                foreach (var type in typeof(Plugin).Assembly.GetTypes())
+                    if (integrations.Durable(type) && !type.ContainsGenericParameters && !type.IsDefined(typeof(CompilerGeneratedAttribute), false))
+                        integrations.Collect(type, harmony);
+                integrations.Apply(durableOnly: true);
+            }
+            catch (Exception error) { ReportFailure("Durable integrations failed: " + error.GetBaseException().Message); }
 
             foreach (string reason in PluginIds.Unsupported) ReportFailure(reason);
             if (startupError != null) return;
@@ -251,7 +276,6 @@ namespace EpicLootProgressionFix
                 Run(typeof(StarLevelSystem), patches => StarLevelSystem.Initialize());
                 Run(typeof(NetworkPerformanceOwnership), patches => NetworkPerformanceOwnership.Initialize(patches));
                 Run(typeof(DamageTextRange), patches => DamageTextRange.Initialize(patches));
-                Run(typeof(DiscordBot), patches => DiscordBot.Initialize());
                 Run(typeof(EquipmentAndQuickSlots), patches => EquipmentAndQuickSlots.Initialize());
                 Run(typeof(ServerCharacterTemplate), patches => ServerCharacterTemplate.Initialize());
                 Run(typeof(CraftingHistory), patches => CraftingHistory.Initialize(patches, Logger));
@@ -334,13 +358,7 @@ namespace EpicLootProgressionFix
                 Run(typeof(EggStackLevels), patches => EggStackLevels.Initialize(patches));
                 Run(typeof(DeathMessageFormatting), patches => DeathMessageFormatting.Initialize(patches, Logger));
                 Run(typeof(EnglishItemNames), patches => EnglishItemNames.Initialize(patches));
-                Run(typeof(DeathFeedWithoutEmbed), patches => DeathFeedWithoutEmbed.Initialize(patches));
                 Run(typeof(DiscordSystemMessages), patches => DiscordSystemMessages.Initialize(patches));
-                Run(typeof(DiscordOnlyNotifications), patches => DiscordOnlyNotifications.Initialize(patches));
-                Run(typeof(DiscordMentions), patches => DiscordMentions.Initialize(patches));
-                Run(typeof(DiscordStartupHelp), patches => DiscordStartupHelp.Initialize(patches));
-                Run(typeof(DiscordGatewayMessages), patches => DiscordGatewayMessages.Initialize(patches, Logger));
-                Run(typeof(DiscordPlayerStatus), patches => DiscordPlayerStatus.Initialize(patches, Logger));
                 Run(typeof(ServerWideChat), patches => ServerWideChat.Initialize(patches));
                 Run(typeof(BlockAfterArmor), patches => BlockAfterArmor.Initialize(patches));
                 Run(typeof(CreatureStrengthBlocks), patches => CreatureStrengthBlocks.Initialize(patches));
@@ -383,7 +401,6 @@ namespace EpicLootProgressionFix
                 Run(typeof(FedoHudCooking), patches => FedoHudCooking.Initialize(patches));
                 Run(typeof(ArmorDisplay), patches => ArmorDisplay.Initialize(patches));
                 Run(typeof(SkillNotifications), patches => SkillNotifications.Initialize(patches, Logger));
-                Run(typeof(CharacterCheckpoints), patches => CharacterCheckpoints.Initialize(patches, Logger, this));
                 Run(typeof(EmergencyBackupRestore), patches => EmergencyBackupRestore.Initialize(patches, Logger));
                 Run(typeof(CoinIncomeChannel), patches => CoinIncomeChannel.Initialize(Logger));
                 Run(typeof(ItemActivityChannel), patches => ItemActivityChannel.Initialize(Logger));
@@ -418,7 +435,6 @@ namespace EpicLootProgressionFix
                 Run(typeof(EnchantingTableFeatures), patches => EnchantingTableFeatures.Initialize(Logger));
                 Run(typeof(RecallPriority), patches => RecallPriority.Initialize(patches));
                 Run(typeof(RecallRecovery), patches => RecallRecovery.Initialize(patches));
-                Run(typeof(AchievementAnnouncements), patches => AchievementAnnouncements.Initialize(patches, Logger));
                 Run(typeof(DeathAttribution), patches => DeathAttribution.Initialize(patches));
                 Run(typeof(DeathLeaderboard), patches => DeathLeaderboard.Initialize(patches, Logger));
                 Run(typeof(CoilingVenomImmunity), patches => CoilingVenomImmunity.Initialize(patches));
@@ -465,7 +481,11 @@ namespace EpicLootProgressionFix
             {
                 SimulationPresets.InitializePreference();
                 DeathLeaderboard.Tick();
-                CharacterCheckpoints.Tick();
+            }
+            // The verified-shutdown service keeps answering when the gameplay patches failed.
+            if (OptionalIntegrations.Enabled(typeof(CharacterCheckpoints))) CharacterCheckpoints.Tick();
+            if (Ready)
+            {
                 CoinIncomeChannel.Tick();
                 ItemActivityChannel.Tick();
                 RefinementRolls.Tick();

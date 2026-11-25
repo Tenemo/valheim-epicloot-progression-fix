@@ -16,7 +16,7 @@ namespace EpicLootProgressionFix
             internal bool Shared, Failed, Active, Durable;
             internal string[] Plugins;
             internal IntegrationPatches Patches;
-            internal readonly HashSet<Type> Snapshots = new HashSet<Type>();
+            internal readonly HashSet<Type> Snapshots = new HashSet<Type>(), Collected = new HashSet<Type>();
         }
         private readonly Dictionary<Type, Group> owners = new Dictionary<Type, Group>();
         private readonly List<Group> groups = new List<Group>();
@@ -24,6 +24,7 @@ namespace EpicLootProgressionFix
         private readonly ManualLogSource logger;
         private static OptionalIntegrations current;
         internal static IntegrationPatches Preparing { get; private set; }
+        internal bool Durable(Type type) => Owner(type)?.Durable == true;
         internal static string Warning => current == null ? null : string.Join("\n", current.groups.Where(group => group.Failed).Select(group => group.Title));
 
         internal OptionalIntegrations(ManualLogSource log)
@@ -46,8 +47,9 @@ namespace EpicLootProgressionFix
             Add("chest-hotbar", "Chest-to-hotbar transfers", true, new[] { PluginIds.MultiUserChest, PluginIds.EquipmentAndQuickSlots }, typeof(ChestHotbarTransfer));
             Add("item-stacks", "Reward, trader, serving tray and mead-base stacks", true, new[] { PluginIds.ItemStacks }, typeof(BossRewardStacks), typeof(ServingTrayStacks), typeof(TraderStacking));
             Add("rune-stacks", "Rune stack limits and matching", true, new[] { PluginIds.ItemStacks, PluginIds.QuickStack }, typeof(RuneStacks));
+            Add("server-checkpoints", "Character checkpoints and verified shutdown", true, new[] { PluginIds.ServerCharacters }, typeof(CharacterCheckpoints));
             Add("server-characters", "Character enrollment, verified saves and private journals", true, new[] { PluginIds.ServerCharacters },
-                typeof(CharacterCheckpoints), typeof(FirstJoinEnrollment), typeof(ServerCharacterTemplate), typeof(CoinIncomeChannel), typeof(ItemActivityChannel), typeof(ItemActivity), typeof(TreasureDiscoveries));
+                typeof(FirstJoinEnrollment), typeof(ServerCharacterTemplate), typeof(CoinIncomeChannel), typeof(ItemActivityChannel), typeof(ItemActivity), typeof(TreasureDiscoveries));
             // Spawn placement holds a new creature, unhurt, until FreshCreatureSpawns releases it, so the two turn on and off together.
             Add("star-level-system", "Creature scaling, boss rewards, Nemesis and dungeon resets", true, new[] { PluginIds.StarLevelSystem },
                 typeof(StarLevelSystem), typeof(StarLevelModifierIcons), typeof(StarLevelWorldBalance), typeof(StarLevelAuthority), typeof(BossStars), typeof(BountyTargetStrength),
@@ -81,7 +83,8 @@ namespace EpicLootProgressionFix
             Add("tame-riding", "Tame riding stamina, controls, speeds, clearing and Sit", true, new[] { PluginIds.TameRiding }, typeof(TameRiding));
             Add("server-password", "Password box after a refused saved password", false, new[] { PluginIds.FastLink }, typeof(ServerPasswordReset), typeof(FastLinkMenuReload), typeof(FastLinkNameCasing));
             Add("store-and-craft", "StoreAndCraft inventory supply", true, new[] { PluginIds.StoreAndCraft }, typeof(StoreAndCraftInventory));
-            foreach (var group in groups) group.Durable = group.Name == "dyrr-bindings" || group.Name == "discord-file-log";
+            // Durable groups apply before the gameplay patches and stay when those fail.
+            foreach (var group in groups) group.Durable = group.Name == "dyrr-bindings" || group.Name == "discord-file-log" || group.Name == "server-checkpoints" || group.Name == "discord";
         }
 
         private void Add(string name, string title, bool shared, string[] plugins, params Type[] types)
@@ -146,7 +149,8 @@ namespace EpicLootProgressionFix
             // An applied durable group stays, even when another group's failure has since disabled its plugin.
             if (group.Active)
             {
-                if (type.IsDefined(typeof(HarmonyPatch), false)) throw new InvalidOperationException("Durable integration hooks must be prepared before applying: " + type.Name);
+                if (type.IsDefined(typeof(HarmonyPatch), false) && !group.Collected.Contains(type))
+                    throw new InvalidOperationException("Durable integration hooks must be prepared before applying: " + type.Name);
                 return;
             }
             if (!Allowed(group)) return;
@@ -154,6 +158,7 @@ namespace EpicLootProgressionFix
             {
                 Snapshot(group, type); Preparing = group.Patches;
                 if (type.IsDefined(typeof(HarmonyPatch), false)) group.Patches.AddClass(type);
+                group.Collected.Add(type);
             }
             catch (Exception error) { Fail(group, error.GetBaseException().Message); }
             finally { Preparing = null; }
@@ -174,8 +179,9 @@ namespace EpicLootProgressionFix
             // A failed rollback is fatal: do not call this a safely isolated failure.
             group.Patches.Rollback();
             if (group.Plugins.Length == 1) PluginIds.DisableIntegration(group.Plugins[0], reason);
-            string warning = group.Title + " unavailable: " + reason;
-            logger.LogWarning("Optional integration unavailable: " + warning);
+            string warning = "Optional integration unavailable: " + group.Title + " unavailable: " + reason;
+            // A durable group carries a server service or a fix that must not quietly stop.
+            if (group.Durable) logger.LogError(warning); else logger.LogWarning(warning);
         }
         internal void Rollback()
         {
