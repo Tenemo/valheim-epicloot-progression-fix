@@ -20,7 +20,7 @@ namespace EpicLootProgressionFix
     [HarmonyPatch(typeof(EnchantingUIController), "GetAvailableAugmentEffects")]
     internal static class AugmentProbabilityDisplay
     {
-        private const string VerifiedUnity = "4d161e15d8ccdb32eb73262e7a3e0a66f8c175b50a38e22ae5b0e8fb9aea98f3";
+        private const string VerifiedUnity = "95174edd85b47b326a3a22995f483a2d5cea929a4bb91b71fafef8e15a162d58";
         internal const string Feature = "Augment chances";
         private static readonly ConfigEntry<bool> Enabled = (ConfigEntry<bool>)AccessTools.Field(
             AccessTools.TypeByName("EpicLoot.Config.ELConfig"), "ShowEnchantSelectionChance").GetValue(null);
