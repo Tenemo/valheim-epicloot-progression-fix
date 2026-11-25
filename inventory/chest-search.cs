@@ -40,6 +40,9 @@ namespace EpicLootProgressionFix
         private static string shownQuery = "";
         private static readonly Dictionary<InventoryElement, (CanvasGroup Group, GameObject Outline)> Cells = new Dictionary<InventoryElement, (CanvasGroup, GameObject)>();
 
+        // The isolated test client sets false to compare giving every cell its group and outline when a search first draws it.
+        internal static bool Lean = true;
+
         internal static TMP_InputField Field => field;
         internal static bool Typing => field != null && (field.isFocused || Time.frameCount - keyLeftFrame <= 1);
 
@@ -361,14 +364,16 @@ namespace EpicLootProgressionFix
                 var at = element.Position;
                 bool hit = false;
                 bool used = searching && matched.TryGetValue(at.y * width + at.x, out hit);
-                if (!Cells.TryGetValue(element, out var cell))
-                {
-                    if (!searching) continue;
-                    Cells[element] = cell = (element.gameObject.AddComponent<CanvasGroup>(), Outline(element));
-                }
                 float alpha = used && !hit ? DimmedAlpha : 1f;
-                if (!Mathf.Approximately(cell.Group.alpha, alpha)) cell.Group.alpha = alpha;
-                if (cell.Outline.activeSelf != hit) cell.Outline.SetActive(hit);
+                bool known = Cells.TryGetValue(element, out var cell);
+                if (!known && !searching) continue;
+                // A cell gets its dimming group the first time it is dimmed and its outline the first time it matches: an
+                // undimmed group and a hidden outline draw nothing.
+                if (!Lean && !known) Cells[element] = cell = (element.gameObject.AddComponent<CanvasGroup>(), Outline(element));
+                if (cell.Group == null && alpha != 1f) Cells[element] = cell = (element.gameObject.AddComponent<CanvasGroup>(), cell.Outline);
+                if (cell.Outline == null && hit) Cells[element] = cell = (cell.Group, Outline(element));
+                if (cell.Group != null && !Mathf.Approximately(cell.Group.alpha, alpha)) cell.Group.alpha = alpha;
+                if (cell.Outline != null && cell.Outline.activeSelf != hit) cell.Outline.SetActive(hit);
             }
         }
 
