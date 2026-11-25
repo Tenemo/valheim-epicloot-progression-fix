@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Reflection.Emit;
 using System.Text.RegularExpressions;
 using EpicLoot;
 using EpicLoot.CraftingV2;
@@ -243,6 +244,60 @@ namespace EpicLootProgressionFix
             internal ItemDrop.ItemData[] Items = Array.Empty<ItemDrop.ItemData>();
         }
         private static readonly ConditionalWeakTable<InventoryGrid, Cells> Grids = new ConditionalWeakTable<InventoryGrid, Cells>();
+
+        // The quantity labels of the cells whose first item is a badged rune: the postfix hides them, so the grid's update
+        // leaves them hidden instead of showing them first, which made Unity rebuild the inventory's canvas every frame.
+        private static readonly HashSet<TMP_Text> Hidden = new HashSet<TMP_Text>();
+        // The isolated test client sets false to compare showing each label before hiding it.
+        internal static bool FinalState = true;
+
+        private static void Prefix(InventoryGrid __instance)
+        {
+            Hidden.Clear();
+            var inventory = __instance.GetInventory();
+            var elements = Elements(__instance);
+            if (!FinalState || inventory == null || inventory.GetWidth() * inventory.GetHeight() != elements.Count) return;
+            int width = inventory.GetWidth();
+            var cells = Grids.GetOrCreateValue(__instance);
+            if (cells.Items.Length < elements.Count) cells.Items = new ItemDrop.ItemData[elements.Count];
+            Array.Clear(cells.Items, 0, cells.Items.Length);
+            foreach (var item in inventory.GetAllItems())
+            {
+                var at = item.m_gridPos;
+                if (at.x >= 0 && at.x < width && at.y >= 0 && at.y < inventory.GetHeight() && cells.Items[at.y * width + at.x] == null)
+                    cells.Items[at.y * width + at.x] = item;
+            }
+            for (int index = 0; index < elements.Count; index++)
+            {
+                var item = cells.Items[index];
+                if (item != null && elements[index].m_icon != null && elements[index].m_amount != null && RuneStacks.IsRune(item) && item.GetMagicItem()?.Effects.Count == 1)
+                    Hidden.Add(elements[index].m_amount);
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            var amount = AccessTools.Field(typeof(InventoryElement), nameof(InventoryElement.m_amount));
+            var enabled = AccessTools.PropertySetter(typeof(Behaviour), nameof(Behaviour.enabled));
+            int replaced = 0;
+            for (int index = 0; index < code.Count; index++)
+            {
+                if (!code[index].LoadsField(amount)) continue;
+                int write = code.FindIndex(index + 1, instruction => instruction.Calls(enabled) || instruction.LoadsField(amount));
+                if (write < 0 || write - index > 12 || !code[write].Calls(enabled)) continue;
+                code[write].opcode = OpCodes.Call;
+                code[write].operand = AccessTools.Method(typeof(RuneInventoryLabels), nameof(SetQuantityShown));
+                replaced++;
+            }
+            if (replaced != 2) throw new InvalidOperationException("The game's inventory quantity labels changed.");
+            return code;
+        }
+
+        private static void SetQuantityShown(Behaviour label, bool shown)
+        {
+            if (!shown || !Hidden.Contains((TMP_Text)label)) label.enabled = shown;
+        }
 
         [HarmonyAfter(PluginIds.BetterUi)]
         private static void Postfix(InventoryGrid __instance)

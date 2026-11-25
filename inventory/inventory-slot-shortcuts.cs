@@ -15,6 +15,8 @@ namespace EpicLootProgressionFix
             AccessTools.FieldRefAccess<InventoryGui, Animator>("m_animator");
         private static readonly Action<Inventory, bool, bool> Changed =
             AccessTools.MethodDelegate<Action<Inventory, bool, bool>>(AccessTools.Method(typeof(Inventory), "Changed"));
+        // The isolated test client sets false to compare looking up the pointed-at slots every frame.
+        internal static bool KeysFirst = true;
 
         private static bool InputAllowed(InventoryGui gui, GameObject drag)
         {
@@ -55,6 +57,9 @@ namespace EpicLootProgressionFix
         // keys work without Alt, Ctrl or Shift; a quick slot hotkey works with exactly the ones it names.
         private static void Postfix(InventoryGui __instance, GameObject ___m_dragGo)
         {
+            // Every shortcut needs a key that went down this frame: a socket or quick slot key, which any key down reports, or a
+            // hotbar key. Without one, nothing else is looked up.
+            if (KeysFirst && Player.m_localPlayer != null && !Input.anyKeyDown && PressedHotbar(Player.m_localPlayer.GetInventory()) < 0) return;
             if (!InputAllowed(__instance, ___m_dragGo)) return;
             bool modified = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt) ||
                 Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||

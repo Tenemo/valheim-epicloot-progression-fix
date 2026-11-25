@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -12,10 +13,15 @@ namespace EpicLootProgressionFix
         private static readonly int Excluded = "AzuCraftyBoxes_NoCrafty".GetStableHashCode();
         private static readonly Dictionary<Container, (ZDO Data, bool Excluded, long Creator, long Owner, int InUse)> States =
             new Dictionary<Container, (ZDO, bool, long, long, int)>();
-        // Each chest's record, its id and revisions when its values were last read. Every write to a record raises its data
-        // revision and every change of owner its owner revision, so a chest whose record still matches has the same values.
-        private static readonly Dictionary<Container, (ZDO Data, ZDOID Id, uint DataRevision, ushort OwnerRevision)> Read =
-            new Dictionary<Container, (ZDO, ZDOID, uint, ushort)>();
+        // The registered chests by their records when their values were last read, and the chests whose record may have
+        // changed since: a local write or change of owner, data or a new owner received from the server, or a chest's object
+        // letting go of its record. A query reads only those chests again.
+        private static readonly Dictionary<ZDO, Container> Watched = new Dictionary<ZDO, Container>();
+        private static readonly HashSet<Container> Moved = new HashSet<Container>();
+        // A chest without a record, or sharing one, when last read makes every query read every chest, and so does a chest
+        // joining or leaving the registry, which AzuCraftyBoxes does only when it flushes its queues.
+        private static bool unrecorded, joined;
+        private static HashSet<Container> toAdd, toRemove;
         // The isolated test client sets false to compare reading every chest's values on each query.
         internal static bool SkipUnchanged = true;
         private static HashSet<Container> containers;
@@ -40,6 +46,11 @@ namespace EpicLootProgressionFix
             var frame = AccessTools.Inner(boxes, "QueryFrame");
             containers = (HashSet<Container>)AccessTools.Field(boxes, "Containers").GetValue(null);
             flushRegistry = AccessTools.MethodDelegate<Action>(AccessTools.Method(boxes, "UpdateContainers"));
+            toAdd = AccessTools.Field(boxes, "ContainersToAdd")?.GetValue(null) as HashSet<Container>;
+            toRemove = AccessTools.Field(boxes, "ContainersToRemove")?.GetValue(null) as HashSet<Container>;
+            var flushes = new[] { AccessTools.Method(boxes, "UpdateContainers"), AccessTools.Method(boxes, "FlushRegistryIfNeeded") };
+            if (toAdd == null || toRemove == null || flushes.Contains(null)) throw new InvalidOperationException("Chest registry changed.");
+            foreach (var flush in flushes) harmony.Patch(flush, prefix: new HarmonyMethod(typeof(ChestSupplyEligibility), nameof(Joining)));
             invalidateCounts = AccessTools.MethodDelegate<Action>(AccessTools.Method(boxes, "InvalidateCounts"));
             queryFrame = AccessTools.Field(frame, "FrameId");
             queryTime = AccessTools.Field(boxes, "_lastQueryTime");
@@ -58,6 +69,26 @@ namespace EpicLootProgressionFix
                 throw new InvalidOperationException("Chest supply range changed.");
             harmony.Patch(AccessTools.Method(typeof(CookingStation), "CookItem"),
                 prefix: new HarmonyMethod(typeof(ChestSupplyEligibility), nameof(CheckCookingSource)) { priority = Priority.First });
+            var moved = new HarmonyMethod(typeof(ChestSupplyEligibility), nameof(Changed));
+            foreach (string name in new[] { "IncreaseDataRevision", "IncreaseOwnerRevision", "SetOwnerInternal", "Deserialize" })
+                harmony.Patch(AccessTools.Method(typeof(ZDO), name), postfix: moved);
+            harmony.Patch(AccessTools.Method(typeof(ZNetView), nameof(ZNetView.ResetZDO)), prefix: new HarmonyMethod(typeof(ChestSupplyEligibility), nameof(Released)));
+        }
+
+        private static void Joining()
+        {
+            if (toAdd.Count > 0 || toRemove.Count > 0) joined = true;
+        }
+
+        private static void Changed(ZDO __instance)
+        {
+            if (Watched.TryGetValue(__instance, out var chest)) Moved.Add(chest);
+        }
+
+        private static void Released(ZNetView __instance)
+        {
+            var data = __instance.GetZDO();
+            if (data != null && Watched.TryGetValue(data, out var chest)) Moved.Add(chest);
         }
 
         private static void Watch(Container __instance)
@@ -75,7 +106,7 @@ namespace EpicLootProgressionFix
         private static void FlushRegistry() => flushRegistry();
 
         // A destroyed chest's state goes with it; the next query rebuilds the rest and refreshes the supply caches.
-        internal static void Forget(Container chest) { forgotten |= States.Remove(chest); Read.Remove(chest); }
+        internal static void Forget(Container chest) => forgotten |= States.Remove(chest);
 
         private static bool CheckCookingSource(CookingStation __instance, ItemDrop.ItemData item, ref bool __result)
         {
@@ -96,48 +127,40 @@ namespace EpicLootProgressionFix
             var currentPlayer = Player.m_localPlayer;
             string currentMode = currentPlayer && currentPlayer.m_customData.TryGetValue("ACB_PreventPulling", out var saved) ? saved : null;
             bool changed = forgotten || currentPlayer != player || currentMode != mode || States.Count != containers.Count;
-            if (!changed && SkipUnchanged && Unchanged()) return;
-            foreach (var chest in containers)
+            bool lean = !changed && SkipUnchanged && !unrecorded && !joined;
+            foreach (var chest in lean ? Moved : containers)
+                if (!States.TryGetValue(chest, out var previous) || !State(chest).Equals(previous)) { changed = true; break; }
+            if (!changed)
             {
-                var view = chest ? GameFields.ContainerView(chest) : null;
-                var data = view && view.IsValid() ? view.GetZDO() : null;
-                var state = (data, data?.GetBool(Excluded) ?? false, data?.GetLong(ZDOVars.s_creator) ?? 0L,
-                    data?.GetOwner() ?? 0L, data?.GetInt(ZDOVars.s_inUse) ?? 0);
-                if (!States.TryGetValue(chest, out var previous) || !state.Equals(previous)) changed = true;
+                if (lean) Moved.Clear();
+                else Remember();
+                return;
             }
-            if (!changed) { Remember(); return; }
             States.Clear();
-            foreach (var chest in containers)
-            {
-                var view = chest ? GameFields.ContainerView(chest) : null;
-                var data = view && view.IsValid() ? view.GetZDO() : null;
-                States[chest] = (data, data?.GetBool(Excluded) ?? false, data?.GetLong(ZDOVars.s_creator) ?? 0L,
-                    data?.GetOwner() ?? 0L, data?.GetInt(ZDOVars.s_inUse) ?? 0);
-            }
+            foreach (var chest in containers) States[chest] = State(chest);
             player = currentPlayer; mode = currentMode; forgotten = false;
             Remember();
             Invalidate();
         }
 
-        private static (ZDO, ZDOID, uint, ushort) Revisions(Container chest)
+        private static (ZDO, bool, long, long, int) State(Container chest)
         {
             var view = chest ? GameFields.ContainerView(chest) : null;
             var data = view && view.IsValid() ? view.GetZDO() : null;
-            return data == null ? (null, ZDOID.None, 0u, (ushort)0) : (data, data.m_uid, data.DataRevision, data.OwnerRevision);
-        }
-
-        private static bool Unchanged()
-        {
-            if (Read.Count != containers.Count) return false;
-            foreach (var chest in containers)
-                if (!Read.TryGetValue(chest, out var read) || !read.Equals(Revisions(chest))) return false;
-            return true;
+            return (data, data?.GetBool(Excluded) ?? false, data?.GetLong(ZDOVars.s_creator) ?? 0L, data?.GetOwner() ?? 0L, data?.GetInt(ZDOVars.s_inUse) ?? 0);
         }
 
         private static void Remember()
         {
-            Read.Clear();
-            foreach (var chest in containers) Read[chest] = Revisions(chest);
+            Watched.Clear();
+            Moved.Clear();
+            unrecorded = joined = false;
+            foreach (var chest in containers)
+            {
+                var data = States[chest].Data;
+                if (data == null || Watched.ContainsKey(data)) unrecorded = true;
+                else Watched[data] = chest;
+            }
         }
 
         private static void Invalidate()
