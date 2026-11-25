@@ -274,6 +274,8 @@ namespace EpicLootProgressionFix
             try
             {
                 Run(typeof(StarLevelSystem), patches => StarLevelSystem.Initialize());
+                Run(typeof(StarLevelLocationNames), patches => StarLevelLocationNames.Initialize(patches));
+                Run(typeof(SpiritRecordCapture), patches => SpiritRecordCapture.Initialize(patches));
                 Run(typeof(NetworkPerformanceOwnership), patches => NetworkPerformanceOwnership.Initialize(patches));
                 Run(typeof(DamageTextRange), patches => DamageTextRange.Initialize(patches));
                 Run(typeof(EquipmentAndQuickSlots), patches => EquipmentAndQuickSlots.Initialize());

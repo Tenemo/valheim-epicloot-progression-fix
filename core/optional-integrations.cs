@@ -52,7 +52,7 @@ namespace EpicLootProgressionFix
                 typeof(FirstJoinEnrollment), typeof(ServerCharacterTemplate), typeof(CoinIncomeChannel), typeof(ItemActivityChannel), typeof(ItemActivity), typeof(TreasureDiscoveries));
             // Spawn placement holds a new creature, unhurt, until FreshCreatureSpawns releases it, so the two turn on and off together.
             Add("star-level-system", "Creature scaling, boss rewards, Nemesis and dungeon resets", true, new[] { PluginIds.StarLevelSystem },
-                typeof(StarLevelSystem), typeof(StarLevelModifierIcons), typeof(StarLevelWorldBalance), typeof(StarLevelAuthority), typeof(BossStars), typeof(BountyTargetStrength),
+                typeof(StarLevelSystem), typeof(StarLevelLocationNames), typeof(StarLevelModifierIcons), typeof(StarLevelWorldBalance), typeof(StarLevelAuthority), typeof(BossStars), typeof(BountyTargetStrength),
                 typeof(CreatureAreaDamage), typeof(CreatureSizeCompatibility), typeof(CreatureSpawnPlacement), typeof(DungeonInteriors), typeof(DungeonOccupancy), typeof(EpicLootStarRewards), typeof(FreshCreatureSpawns), typeof(LateBiomePressure),
                 typeof(MiningScaledDropPosition), typeof(ModSettingsCaption), typeof(NemesisFactions), typeof(NemesisHuntingPacks), typeof(NemesisMinibosses), typeof(NemesisScore), typeof(NemesisOverheadHealthBars), typeof(PheromoneLevels), typeof(EggStackLevels), typeof(PoisonConversion),
                 typeof(SealColors), typeof(MooseAntlers), typeof(SoulEaterCap), typeof(StarLootScaling), typeof(SummonHealth), typeof(ItemActivity.SpreadLoot));
