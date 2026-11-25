@@ -28,9 +28,9 @@ namespace EpicLootProgressionFix
             var refresh = AccessTools.Method(overlay, "Refresh", new[] { typeof(bool), typeof(bool), typeof(bool) });
             deathText = AccessTools.Field(overlay, "_deathText");
             if (refresh == null || deathText?.FieldType != typeof(TMP_Text)) throw new InvalidOperationException("FedoHud's player stats overlay changed.");
-            // Valheim 1.0.20, which the dedicated server still runs, keeps the method FedoHud calls.
-            deaths = AccessTools.Method(typeof(PlayerProfile), nameof(PlayerProfile.GetStat), new[] { typeof(PlayerStatType), typeof(DifficultyRequirement) });
-            if (deaths != null) harmony.Patch(refresh, transpiler: new HarmonyMethod(typeof(FedoHudDeaths), nameof(CurrentDeaths)));
+            deaths = AccessTools.Method(typeof(PlayerProfile), nameof(PlayerProfile.GetStat), new[] { typeof(PlayerStatType), typeof(DifficultyRequirement) }) ??
+                throw new MissingMethodException("PlayerProfile's statistics reader changed.");
+            harmony.Patch(refresh, transpiler: new HarmonyMethod(typeof(FedoHudDeaths), nameof(CurrentDeaths)));
         }
 
         private static IEnumerable<CodeInstruction> CurrentDeaths(IEnumerable<CodeInstruction> instructions) =>

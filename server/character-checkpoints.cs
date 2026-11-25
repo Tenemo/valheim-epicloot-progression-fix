@@ -130,10 +130,11 @@ namespace EpicLootProgressionFix
             logger.LogInfo("Character checkpoints and verified shutdown enabled for ServerCharacters " + plugin.Metadata.Version + ".");
         }
 
-        // The copied game loader drops the time and timezone. Saving that date on a UTC+2 server moves it back
-        // a day on every round trip. Preserve the original instant so a server checkpoint retains every byte.
+        // The copied game loader reads the creation time as local time, which the save converts back through the server's
+        // time zone rules. Reading it as UTC keeps the original instant whatever those rules, so a server checkpoint retains
+        // every byte. Valheim 1.0.20 dropped the time and time zone there, which moved the date back a day on a UTC+2 server.
         private static IEnumerable<CodeInstruction> PreserveCreationTime(IEnumerable<CodeInstruction> instructions) =>
-            Transpilers.CallInstead(instructions, x => x.Calls(AccessTools.PropertyGetter(typeof(DateTimeOffset), nameof(DateTimeOffset.Date))),
+            Transpilers.CallInstead(instructions, x => x.Calls(AccessTools.PropertyGetter(typeof(DateTimeOffset), nameof(DateTimeOffset.LocalDateTime))),
                 AccessTools.PropertyGetter(typeof(DateTimeOffset), nameof(DateTimeOffset.UtcDateTime)), 1,
                 "The ServerCharacters profile creation-time reader changed.");
 
