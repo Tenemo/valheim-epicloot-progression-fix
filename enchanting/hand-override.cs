@@ -94,7 +94,7 @@ namespace EpicLootProgressionFix
         private static bool PreviewCache(Player player, string effect, ref float? value, ref bool __result)
         {
             if (!Preview(player) || effect == null) return true;
-            __result = Active.PreviewValues.TryGetValue(effect, out value);
+            __result = PreviewValues(Active).TryGetValue(effect, out value);
             return false;
         }
 
@@ -102,9 +102,79 @@ namespace EpicLootProgressionFix
         private static bool StorePreview(Player player, string effect, float? value)
         {
             if (!Preview(player) || effect == null) return true;
-            Active.PreviewValues[effect] = value;
+            PreviewValues(Active)[effect] = value;
             return false;
         }
+
+        // A tooltip previews the same hands from about eight places, each with hands of its own, and the carry weight reads
+        // the worn gear once a second per skill, so the totals are kept per player and previewed hands instead. Each set of
+        // totals holds the equipment it was counted from, with every item's enchantment data, which EpicLoot replaces
+        // whenever an enchantment changes, and is counted again when that differs. They are all dropped whenever EpicLoot
+        // recounts a player's own effects, as after equipping, socketing or a rule change, or an item's enchantments change.
+        private sealed class PreviewTotals
+        {
+            internal readonly Dictionary<string, float?> Values = new Dictionary<string, float?>();
+            internal readonly List<ItemDrop.ItemData> Items = new List<ItemDrop.ItemData>();
+            internal readonly List<string> Data = new List<string>();
+        }
+
+        // The shipped behavior; the isolated client switches it off to compare with totals counted for each hands override.
+        internal static bool SharePreviews = true;
+        private static readonly Dictionary<(Player, ItemDrop.ItemData, ItemDrop.ItemData, ItemDrop.ItemData), PreviewTotals> SharedPreviews =
+            new Dictionary<(Player, ItemDrop.ItemData, ItemDrop.ItemData, ItemDrop.ItemData), PreviewTotals>();
+        private static Hands lastHands;
+        private static (Player, ItemDrop.ItemData, ItemDrop.ItemData, ItemDrop.ItemData) lastKey;
+        private static PreviewTotals lastTotals;
+
+        private static Dictionary<string, float?> PreviewValues(Hands hands)
+        {
+            if (!SharePreviews) return hands.PreviewValues;
+            var key = (hands.Player, hands.Right, hands.Left, hands.Ammo);
+            if (hands == lastHands && key == lastKey && lastTotals != null) return lastTotals.Values;
+            // The previewed equipment, as EpicLoot reads it below.
+            var equipment = hands.Player.GetMagicEquipment();
+            if (!SharedPreviews.TryGetValue(key, out var totals) || !CountedFrom(totals, equipment))
+            {
+                if (SharedPreviews.Count >= 64) SharedPreviews.Clear();
+                SharedPreviews[key] = totals = new PreviewTotals();
+                foreach (var item in equipment)
+                {
+                    totals.Items.Add(item);
+                    totals.Data.Add(MagicItemData.RawOf(item));
+                }
+            }
+            lastHands = hands;
+            lastKey = key;
+            lastTotals = totals;
+            return totals.Values;
+        }
+
+        private static bool CountedFrom(PreviewTotals totals, List<ItemDrop.ItemData> equipment)
+        {
+            if (totals.Items.Count != equipment.Count) return false;
+            for (int i = 0; i < equipment.Count; i++)
+                if (totals.Items[i] != equipment[i] || (object)totals.Data[i] != MagicItemData.RawOf(equipment[i])) return false;
+            return true;
+        }
+
+        private static void ForgetPreviews()
+        {
+            SharedPreviews.Clear();
+            lastHands = null;
+            lastTotals = null;
+        }
+
+        [HarmonyPatch(typeof(EquipmentEffectCache), nameof(EquipmentEffectCache.Reset)), HarmonyPostfix]
+        private static void PlayerRecounted() => ForgetPreviews();
+
+        [HarmonyPatch(typeof(EquipmentEffectCache), nameof(EquipmentEffectCache.ResetAll)), HarmonyPostfix]
+        private static void AllRecounted() => ForgetPreviews();
+
+        [HarmonyPatch(typeof(ItemTooltip), "InvalidateCache"), HarmonyPostfix]
+        private static void TooltipsChanged() => ForgetPreviews();
+
+        [HarmonyPatch(typeof(global::EpicLoot.API), "RaiseMagicItemChanged", typeof(ItemDrop.ItemData), typeof(string)), HarmonyPostfix]
+        private static void EnchantmentsChanged() => ForgetPreviews();
 
         [HarmonyPatch(typeof(MagicEffectsHelper), nameof(MagicEffectsHelper.GetFiringWeaponAdjustment)), HarmonyPrefix]
         private static bool IgnorePreviousShot(Player player, ref float __result)
