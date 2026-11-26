@@ -1,3 +1,10 @@
+# 1.42.0
+
+- Works with Valheim 1.0.31.
+- Ctrl+Alt+right click on a bag slot locks it, shown by a purple border and a padlock. Picked-up and crafted items, Take All, items moved from a chest and Quick Stack's restock go to another stack instead of the locked one; dragging items onto it or off it works as before. Ctrl+Alt+right click again unlocks it, and Alt+right click removes its favorite and the lock.
+- The enchanting table's tab names, material counts, rune icons and rune names are larger and easier to read.
+- The Forge of Potential refines the black metal pickaxe with the black metal battle idol again, like the other black metal gear.
+
 # 1.41.2
 
 - StarLevelSystem 1.35.0 and Network Performance System 1.19.0 are supported.
