@@ -335,8 +335,9 @@ namespace EpicLootProgressionFix
             collector = 0L;
         }
 
-        // The game credits the player who added the item on a station that records its crafter, and nobody on the others.
-        // Whoever collects gets the credit instead, once per item; the item still names the player who added it.
+        // The game credits the player who added the item on a station that records its crafter, and from Valheim 1.0.31 the
+        // station's owner on the others (1.0.30 credited nobody there). Whoever collects gets the credit instead, once per
+        // item; the item still names the player who added it.
         [HarmonyTranspiler, HarmonyPatch(typeof(CookingStation), "SpawnItem")]
         private static IEnumerable<CodeInstruction> CreditCollector(IEnumerable<CodeInstruction> instructions)
         {
@@ -344,14 +345,21 @@ namespace EpicLootProgressionFix
             var send = AccessTools.Method(typeof(ZNetView), nameof(ZNetView.InvokeRPC), new[] { typeof(long), typeof(string), typeof(object[]) });
             int name = code.FindIndex(x => x.opcode == OpCodes.Ldstr && x.operand as string == "RPC_SetCrafterStat");
             int call = code.FindIndex(x => x.Calls(send));
-            if (name < 0 || call < name || code.FindLastIndex(x => x.Calls(send)) != call || code.Any(x => x.Calls(CraftCredit)))
+            int owner = code.FindIndex(x => x.Calls(CraftCredit));
+            if (name < 0 || call < name || code.FindLastIndex(x => x.Calls(send)) != call || code.FindLastIndex(x => x.Calls(CraftCredit)) != owner)
                 throw new InvalidOperationException("CookingStation's craft credit changed.");
             code[call].opcode = OpCodes.Call;
             code[call].operand = AccessTools.Method(typeof(BulkCooking), nameof(SkipAdderCredit));
+            if (owner >= 0)
+            {
+                code[owner].opcode = OpCodes.Call;
+                code[owner].operand = AccessTools.Method(typeof(BulkCooking), nameof(SkipOwnerCredit));
+            }
             return code;
         }
 
         private static void SkipAdderCredit(ZNetView view, long target, string method, object[] parameters) { }
+        private static void SkipOwnerCredit(PlayerProfile profile, string item, float amount, bool cheated) { }
 
         [HarmonyPostfix, HarmonyPatch(typeof(CookingStation), "SpawnItem")]
         private static void CreditCollection(string name)
