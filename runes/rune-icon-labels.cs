@@ -121,15 +121,15 @@ namespace EpicLootProgressionFix
 
         internal static TMP_Text FontTemplate => InventoryGui.instance.m_playerGrid.m_elementPrefab.GetComponent<InventoryElement>().m_amount;
         internal static void Draw(Image icon, ItemDrop.ItemData item, TMP_Text template, TMP_Text quantity = null, int? displayedQuantity = null,
-            bool restoreNativeQuantity = true)
+            bool restoreNativeQuantity = true, bool showCount = true, bool showStrength = true)
         {
             if (icon == null) return;
-            Draw(icon, icon.GetComponent<RuneIconBadge>(), item, template, quantity, displayedQuantity, restoreNativeQuantity);
+            Draw(icon, icon.GetComponent<RuneIconBadge>(), item, template, quantity, displayedQuantity, restoreNativeQuantity, showCount, showStrength);
         }
 
         // Draws with the icon's badge already known, or null when it has none; returns the badge it then has.
         internal static RuneIconBadge Draw(Image icon, RuneIconBadge badge, ItemDrop.ItemData item, TMP_Text template, TMP_Text quantity,
-            int? displayedQuantity, bool restoreNativeQuantity)
+            int? displayedQuantity, bool restoreNativeQuantity, bool showCount = true, bool showStrength = true)
         {
             if (!RuneStacks.IsRune(item) || item.GetMagicItem()?.Effects.Count != 1)
             {
@@ -137,7 +137,7 @@ namespace EpicLootProgressionFix
                 return badge;
             }
             if (badge == null) badge = icon.gameObject.AddComponent<RuneIconBadge>();
-            badge.Draw(item.GetMagicItem().Effects[0], displayedQuantity ?? item.m_stack, template, quantity, restoreNativeQuantity);
+            badge.Draw(item.GetMagicItem().Effects[0], displayedQuantity ?? item.m_stack, template, quantity, restoreNativeQuantity, showCount, showStrength);
             return badge;
         }
         internal static void ClearCodes() { Codes.Clear(); Generation++; }
@@ -148,6 +148,7 @@ namespace EpicLootProgressionFix
         private TMP_Text initials, strength, count, nativeQuantity;
         private bool nativeQuantityEnabled;
         private string effectType;
+        private bool countShown = true;
         private float value = float.NaN;
         private int generation = -1;
         private TMP_Text Label(TMP_Text template, string name, bool top)
@@ -174,7 +175,7 @@ namespace EpicLootProgressionFix
             label.gameObject.SetActive(true);
             return label;
         }
-        internal void Draw(MagicItemEffect effect, int quantity, TMP_Text template, TMP_Text quantityLabel, bool restoreNativeQuantity)
+        internal void Draw(MagicItemEffect effect, int quantity, TMP_Text template, TMP_Text quantityLabel, bool restoreNativeQuantity, bool showCount, bool showStrength)
         {
             if (initials == null) initials = Label(template, Plugin.Id + ".rune-code", true);
             if (strength == null) strength = Label(template, Plugin.Id + ".rune-strength", false);
@@ -202,20 +203,22 @@ namespace EpicLootProgressionFix
                 strength.rectTransform.anchorMax = new Vector2(0.5f, 0f);
             }
             count.text = quantity.ToString(CultureInfo.InvariantCulture) + "/" + RuneStacks.Limit.ToString(CultureInfo.InvariantCulture);
-            count.gameObject.SetActive(true);
-            if (effectType != effect.EffectType || value != effect.EffectValue || generation != RuneIconLabels.Generation)
+            count.gameObject.SetActive(showCount);
+            if (effectType != effect.EffectType || value != effect.EffectValue || generation != RuneIconLabels.Generation || countShown != showCount)
             {
+                countShown = showCount;
                 effectType = effect.EffectType;
                 value = effect.EffectValue;
                 generation = RuneIconLabels.Generation;
                 initials.text = RuneIconLabels.Code(effectType);
                 strength.text = RuneIconLabels.Strength(effect);
                 bool milliseconds = strength.text.EndsWith(" ms", StringComparison.Ordinal);
-                strength.rectTransform.anchorMax = new Vector2(milliseconds ? .6f : .5f, 0f);
+                // Without the count, the strength takes the whole bottom edge.
+                strength.rectTransform.anchorMax = new Vector2(!showCount ? 1f : milliseconds ? .6f : .5f, 0f);
                 count.rectTransform.anchorMin = new Vector2(milliseconds ? .65f : .5f, 0f);
             }
             initials.gameObject.SetActive(true);
-            strength.gameObject.SetActive(strength.text.Length > 0);
+            strength.gameObject.SetActive(showStrength && strength.text.Length > 0);
         }
         internal void Hide()
         {
@@ -348,11 +351,15 @@ namespace EpicLootProgressionFix
         }
     }
 
+    // An enchanting list's icons are too small for the count beside the code and strength. Every row or tile that shows a
+    // rune already shows its amount at full size, and a row's name states the rune's effect and strength, so its icon
+    // keeps only the code.
     [HarmonyPatch(typeof(MultiSelectItemListElement), nameof(MultiSelectItemListElement.SetItem))]
     internal static class RuneEnchantingLabels
     {
         private static void Postfix(MultiSelectItemListElement __instance) =>
-            RuneIconLabels.Draw(__instance.ItemIcon, __instance.GetListElement()?.GetItem(), RuneIconLabels.FontTemplate);
+            RuneIconLabels.Draw(__instance.ItemIcon, __instance.GetListElement()?.GetItem(), RuneIconLabels.FontTemplate, showCount: false,
+                showStrength: __instance.ItemName == null);
     }
 
     [HarmonyPatch(typeof(InventoryGui), "UpdateItemDrag")]

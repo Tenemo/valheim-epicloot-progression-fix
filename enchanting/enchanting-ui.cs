@@ -33,17 +33,28 @@ namespace EpicLootProgressionFix
                 display.costRow = cost;
                 if (cost)
                 {
-                    // Show the count at 1.5 times the prefab's base size, shrinking back toward it only when a long
-                    // count would not fit the tile on one line.
+                    // Show the count at twice the prefab's base size across the bottom of the tile, shrinking only when
+                    // a long count would not fit the tile on one line.
                     var text = __instance.ItemTotalQuantity;
-                    text.fontSizeMax = Mathf.RoundToInt(text.fontSize * 1.5f);
+                    text.fontSizeMax = Mathf.RoundToInt(text.fontSize * 2f);
                     text.fontSizeMin = Mathf.Min(8f, text.fontSize);
                     text.enableAutoSizing = true;
+                    text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+                    text.alignment = TMPro.TextAlignmentOptions.Bottom;
+                    var rect = text.rectTransform;
+                    rect.anchorMin = Vector2.zero;
+                    rect.anchorMax = new Vector2(1f, .4f);
+                    rect.pivot = new Vector2(.5f, 0f);
+                    rect.offsetMin = new Vector2(1f, 1f);
+                    rect.offsetMax = new Vector2(-1f, 0f);
                     // EpicLoot draws the count in a plain white font that vanishes on bright item pictures. Use the
-                    // inventory's count font and its dark outline instead, at the same size.
+                    // inventory's count font and its dark outline instead.
                     var inventoryCount = RuneIconLabels.FontTemplate;
                     text.font = inventoryCount.font;
                     text.fontSharedMaterial = inventoryCount.fontSharedMaterial;
+                    // A thicker outline than the inventory's, so a red count stays readable on red materials.
+                    text.outlineWidth = .3f;
+                    text.outlineColor = Color.black;
                 }
             }
             display.RefreshCount();
@@ -88,7 +99,9 @@ namespace EpicLootProgressionFix
             // Use the same provider count as HasItem, including CraftyBoxes' range and pull filters.
             int available = setRune ? SetRuneCounts.Available(item) : InventoryManagement.Instance.CountItem(item);
             int required = entry.GetMax();
-            string quantity = $"{ShortCount(available)} / {ShortCount(required)}";
+            // Long counts drop the spaces around the slash, so they shrink less to fit the tile.
+            string have = ShortCount(available), need = ShortCount(required);
+            string quantity = have.Length + need.Length > 6 ? have + "/" + need : have + " / " + need;
             element.ItemTotalQuantity.text = available < required ? $"<color=red>{quantity}</color>" : quantity;
 
             // The exact counts, and where they come from only when nearby storage adds to the bag.
