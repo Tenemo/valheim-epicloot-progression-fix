@@ -15,7 +15,7 @@ using UnityEngine.UI;
 
 namespace EpicLootProgressionFix
 {
-    internal static class PersistentFavorites
+    internal static partial class PersistentFavorites
     {
         private const string StateKey = Plugin.Id + ".favorites";
         private const string ItemKeyPrefix = Plugin.Id + ".favorite.";
@@ -57,6 +57,8 @@ namespace EpicLootProgressionFix
             public string[] ResolvedTypes = Array.Empty<string>();
             // Imported Quick Stack favorites keep protecting future equipment of that type until explicitly changed.
             public string[] InheritedTypes = Array.Empty<string>();
+            // Favorited slots that nothing stacks into automatically; each is also in Slots.
+            public int[][] LockedSlots = Array.Empty<int[]>();
         }
 
         internal static string Problem { get; private set; }
@@ -143,6 +145,7 @@ namespace EpicLootProgressionFix
             ignoreClick = AccessTools.MethodDelegate<Func<InventoryGrid, bool>>(ignore);
             handleClick = AccessTools.MethodDelegate<Func<InventoryGrid, Vector2i, bool, bool>>(handle);
             harmony.Patch(click, prefix: Patch(nameof(ContainerClick)));
+            InitializeLocks(harmony, assembly);
             log.LogInfo("Quick Stack's borders are one pixel wider, and favorites show and can be set in open containers too.");
         }
 
@@ -194,6 +197,7 @@ namespace EpicLootProgressionFix
                 if (loaded == null || loaded.Version != 1 || loaded.EquipmentGeneration < 0 || loaded.ItemTypes == null ||
                     loaded.TrashTypes == null || loaded.ResolvedTypes == null || loaded.Slots == null || loaded.Slots.Any(x => x == null || x.Length != 2) ||
                     loaded.InheritedTypes == null || loaded.InheritedTypes.Any(x => x == null) ||
+                    loaded.LockedSlots == null || loaded.LockedSlots.Any(x => x == null || x.Length != 2) ||
                     loaded.ItemTypes.Any(x => x == null) || loaded.TrashTypes.Any(x => x == null) || loaded.ResolvedTypes.Any(x => x == null))
                     throw new InvalidDataException("Invalid saved favorites; the original data has been left intact.");
                 itemNames.SetValue(playerConfig, new HashSet<string>(loaded.ItemTypes));
@@ -201,6 +205,7 @@ namespace EpicLootProgressionFix
                 trashNames.SetValue(playerConfig, new HashSet<string>(loaded.TrashTypes));
                 resolvedTypes = new HashSet<string>(loaded.ResolvedTypes);
                 inheritedTypes = new HashSet<string>(loaded.InheritedTypes);
+                LoadLocks(loaded.LockedSlots);
                 owner = player;
                 state = loaded;
                 foreach (var item in player.GetInventory().GetAllItems())
@@ -394,7 +399,8 @@ namespace EpicLootProgressionFix
         private static bool ContainerClick(InventoryGrid __0, UIInputHandler __1, bool __2, ref bool __result)
         {
             var gui = InventoryGui.instance;
-            if (!__2 || gui == null) return true;
+            if (gui == null) return true;
+            if (!__2) return !LockClick(gui, __0, __1, ref __result);
             bool sockets = SocketFavorites.Showing(__0);
             if (!sockets && (__0 != GameFields.ContainerGrid(gui) || GameFields.CurrentContainer(gui) == null)) return true;
             // Quick Stack's other checks, asked for the player's grid: teleporting, dragging an item, no favoriting key.
@@ -461,6 +467,7 @@ namespace EpicLootProgressionFix
             // Invalidate markers on items in chests/tombstones too, without scanning or changing those inventories.
             state.EquipmentGeneration = checked(state.EquipmentGeneration + 1);
             inheritedTypes.Clear();
+            lockedSlots.Clear();
             return true;
         }
 
@@ -483,6 +490,7 @@ namespace EpicLootProgressionFix
             state.InheritedTypes = inheritedTypes.OrderBy(x => x, StringComparer.Ordinal).ToArray();
             state.Slots = ((HashSet<Vector2i>)slots.GetValue(playerConfig)).OrderBy(x => x.y).ThenBy(x => x.x)
                 .Select(x => new[] { x.x, x.y }).ToArray();
+            state.LockedSlots = lockedSlots.OrderBy(x => x.y).ThenBy(x => x.x).Select(x => new[] { x.x, x.y }).ToArray();
             owner.m_customData[StateKey] = JsonConvert.SerializeObject(state, jsonSettings);
         }
 
