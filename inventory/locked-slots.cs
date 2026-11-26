@@ -82,11 +82,13 @@ namespace EpicLootProgressionFix
             if (CanEdit(__instance) && !((HashSet<Vector2i>)slots.GetValue(playerConfig)).Contains(__0) && lockedSlots.Remove(__0)) Persist();
         }
 
-        // Stacks in locked slots leave the inventory's list for the call; the finalizer puts them back in their places.
+        // Stacks in locked slots leave the inventory's list for the call; the finalizer of the call that hid them puts them
+        // back in their places, so a lookup another mod makes inside the call leaves them hidden.
         private static readonly List<(int index, ItemDrop.ItemData item)> hidden = new List<(int, ItemDrop.ItemData)>();
 
-        private static void HideLockedStacks(Inventory __instance, List<ItemDrop.ItemData> ___m_inventory)
+        private static void HideLockedStacks(Inventory __instance, List<ItemDrop.ItemData> ___m_inventory, out bool __state)
         {
+            __state = false;
             if (hidden.Count > 0 || !Active || lockedSlots.Count == 0 || __instance != owner.GetInventory()) return;
             for (int i = ___m_inventory.Count - 1; i >= 0; i--)
                 if (lockedSlots.Contains(___m_inventory[i].m_gridPos))
@@ -94,10 +96,12 @@ namespace EpicLootProgressionFix
                     hidden.Add((i, ___m_inventory[i]));
                     ___m_inventory.RemoveAt(i);
                 }
+            __state = hidden.Count > 0;
         }
 
-        private static void ShowLockedStacks(List<ItemDrop.ItemData> ___m_inventory)
+        private static void ShowLockedStacks(List<ItemDrop.ItemData> ___m_inventory, bool __state)
         {
+            if (!__state) return;
             for (int i = hidden.Count - 1; i >= 0; i--) ___m_inventory.Insert(hidden[i].index, hidden[i].item);
             hidden.Clear();
         }
@@ -130,9 +134,11 @@ namespace EpicLootProgressionFix
         private const string PadlockName = "LockedSlotPadlock";
         private static Sprite padlock;
 
+        // Quick Stack runs this for every grid; an open chest's grid comes after the bag's, so it leaves the padlocks alone.
         private static void FindLockedBorders(Player __0, Inventory __1, List<InventoryElement> __2)
         {
             lockedBorders.Clear();
+            if (__0 == null || __1 != __0.GetInventory()) return;
             nextPadlocks.Clear();
             if (Active && lockedSlots.Count > 0 && __0 == owner && __1 == owner.GetInventory()) FindLockedCells(__1, __2);
             foreach (var shown in shownPadlocks)
