@@ -39,8 +39,7 @@ namespace EpicLootProgressionFix
 
             var renderer = AccessTools.Method(assembly.GetType("QuickStackStore.BorderRenderer", true), "UpdateGui");
             var config = assembly.GetType("QuickStackStore.QSSConfig+FavoriteConfig", true);
-            slotColors = new[] { "BorderColorFavoritedSlot", "BorderColorFavoritedItemOnFavoritedSlot", "BorderColorTrashFlaggedItemOnFavoritedSlot" }
-                .Select(name => AccessTools.Field(config, name) ?? throw new MissingMemberException("Quick Stack favorite borders changed.")).ToArray();
+            slotColor = AccessTools.Field(config, "BorderColorFavoritedSlot") ?? throw new MissingMemberException("Quick Stack favorite borders changed.");
             harmony.Patch(renderer, prefix: Patch(nameof(FindLockedBorders)), transpiler: Patch(nameof(LockedBorderColors)));
         }
 
@@ -120,10 +119,11 @@ namespace EpicLootProgressionFix
             if (__result && Locked(owner?.GetInventory(), __0.m_gridPos)) __result = false;
         }
 
-        // Quick Stack colors each player-grid border every frame. Its slot colors become the lock color on locked slots
-        // where it reads them, so the border is written once a frame with its final color. Each locked cell also shows a
-        // padlock, switched on or off only when the locked cells change.
-        private static FieldInfo[] slotColors;
+        // Quick Stack colors each player-grid border every frame. Its favorited-slot color becomes the lock color on locked
+        // slots where it reads it, so the border is written once a frame with its final color; a favorited or trash-flagged
+        // item keeps Quick Stack's own color. Each locked cell also shows a padlock, switched on or off only when the locked
+        // cells change.
+        private static FieldInfo slotColor;
         private static readonly HashSet<Graphic> lockedBorders = new HashSet<Graphic>();
         private static readonly ConditionalWeakTable<Image, Image> borderOf = new ConditionalWeakTable<Image, Image>();
         private static HashSet<GameObject> shownPadlocks = new HashSet<GameObject>(), nextPadlocks = new HashSet<GameObject>();
@@ -223,11 +223,11 @@ namespace EpicLootProgressionFix
         {
             var code = instructions.ToList();
             var value = AccessTools.PropertyGetter(typeof(ConfigEntry<Color>), nameof(ConfigEntry<Color>.Value));
-            var slotColor = AccessTools.Method(typeof(PersistentFavorites), nameof(SlotColor));
+            var lockColor = AccessTools.Method(typeof(PersistentFavorites), nameof(SlotColor));
             int changed = 0;
             for (int i = 1; i + 1 < code.Count; i++)
             {
-                if (code[i].opcode != OpCodes.Ldsfld || !slotColors.Contains(code[i].operand as FieldInfo)) continue;
+                if (code[i].opcode != OpCodes.Ldsfld || !Equals(code[i].operand, slotColor)) continue;
                 // image.color = Config.Value: the border is on the stack, so a copy goes under the setting for SlotColor.
                 if (!code[i - 1].IsLdloc() || !code[i + 1].Calls(value)) throw new InvalidOperationException("Quick Stack favorite borders changed.");
                 var copy = new CodeInstruction(OpCodes.Dup);
@@ -235,10 +235,10 @@ namespace EpicLootProgressionFix
                 code[i].labels.Clear();
                 code.Insert(i++, copy);
                 code[i + 1].opcode = OpCodes.Call;
-                code[i + 1].operand = slotColor;
+                code[i + 1].operand = lockColor;
                 changed++;
             }
-            if (changed != slotColors.Length) throw new InvalidOperationException("Quick Stack favorite borders changed.");
+            if (changed != 1) throw new InvalidOperationException("Quick Stack favorite borders changed.");
             return code;
         }
     }
