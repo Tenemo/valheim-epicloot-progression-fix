@@ -1,3 +1,7 @@
+# 1.41.2
+
+- StarLevelSystem 1.35.0 and Network Performance System 1.19.0 are supported.
+
 # 1.41.1
 
 - Works with Valheim 1.0.30.
