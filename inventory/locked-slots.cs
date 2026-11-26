@@ -6,12 +6,13 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using BepInEx.Configuration;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace EpicLootProgressionFix
 {
-    // Ctrl + Alt + right click locks a slot of the player's inventory: a favorited slot that nothing stacks into
+    // Ctrl + Alt + right click locks a slot of the player's inventory, shown with a purple border and a padlock: a favorited slot that nothing stacks into
     // automatically. Pickups, crafting, Take All, moves from a chest and Quick Stack's restock start or fill another
     // stack, while dragging items onto the slot or out of it works as before.
     internal static partial class PersistentFavorites
@@ -120,21 +121,36 @@ namespace EpicLootProgressionFix
         }
 
         // Quick Stack colors each player-grid border every frame. Its slot colors become the lock color on locked slots
-        // where it reads them, so the border is written once a frame with its final color.
+        // where it reads them, so the border is written once a frame with its final color. Each locked cell also shows a
+        // padlock, switched on or off only when the locked cells change.
         private static FieldInfo[] slotColors;
         private static readonly HashSet<Graphic> lockedBorders = new HashSet<Graphic>();
         private static readonly ConditionalWeakTable<Image, Image> borderOf = new ConditionalWeakTable<Image, Image>();
+        private static HashSet<GameObject> shownPadlocks = new HashSet<GameObject>(), nextPadlocks = new HashSet<GameObject>();
+        private const string PadlockName = "LockedSlotPadlock";
+        private static Sprite padlock;
 
         private static void FindLockedBorders(Player __0, Inventory __1, List<InventoryElement> __2)
         {
             lockedBorders.Clear();
-            if (!Active || lockedSlots.Count == 0 || __0 != owner || __1 != owner.GetInventory()) return;
-            int width = __1.GetWidth();
+            nextPadlocks.Clear();
+            if (Active && lockedSlots.Count > 0 && __0 == owner && __1 == owner.GetInventory()) FindLockedCells(__1, __2);
+            foreach (var shown in shownPadlocks)
+                if (shown != null && !nextPadlocks.Contains(shown)) shown.SetActive(false);
+            foreach (var next in nextPadlocks)
+                if (!shownPadlocks.Contains(next)) next.SetActive(true);
+            (shownPadlocks, nextPadlocks) = (nextPadlocks, shownPadlocks);
+        }
+
+        private static void FindLockedCells(Inventory inventory, List<InventoryElement> elements)
+        {
+            int width = inventory.GetWidth();
             foreach (var slot in lockedSlots)
             {
                 int index = slot.y * width + slot.x;
-                if (slot.x < 0 || slot.x >= width || index < 0 || index >= __2.Count) continue;
-                var cell = __2[index].m_queued;
+                if (slot.x < 0 || slot.x >= width || index < 0 || index >= elements.Count) continue;
+                nextPadlocks.Add(Padlock(elements[index]));
+                var cell = elements[index].m_queued;
                 if (!borderOf.TryGetValue(cell, out var border))
                 {
                     // Quick Stack adds the border in its first update, so a cell without one is looked up again next frame.
@@ -145,6 +161,59 @@ namespace EpicLootProgressionFix
                 }
                 if (border != null) lockedBorders.Add(border);
             }
+        }
+
+        private static GameObject Padlock(InventoryElement element)
+        {
+            var found = element.transform.Find(PadlockName);
+            if (found != null) return found.gameObject;
+            var icon = new GameObject(PadlockName, typeof(RectTransform), typeof(Image));
+            icon.SetActive(false);
+            var rect = (RectTransform)icon.transform;
+            rect.SetParent(element.transform, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            // On the hotbar row, below the slot's number.
+            var binding = element.transform.Find("binding")?.GetComponent<TMP_Text>();
+            rect.anchoredPosition = new Vector2(3f, binding != null && binding.enabled ? -19f : -3f);
+            rect.sizeDelta = new Vector2(12f, 14f);
+            var image = icon.GetComponent<Image>();
+            image.sprite = padlock ? padlock : (padlock = DrawPadlock());
+            image.raycastTarget = false;
+            return icon;
+        }
+
+        // A grey padlock with a dark outline, legible on every item icon and rarity background; 12 by 14 units drawn 4x.
+        // Top left is the corner no other label uses, apart from the hotbar row's numbers.
+        private static Sprite DrawPadlock()
+        {
+            const int scale = 4, width = 12 * scale, height = 14 * scale;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, true) { name = PadlockName, wrapMode = TextureWrapMode.Clamp };
+            var fill = new Color(.78f, .78f, .78f);
+            var outline = new Color(.08f, .08f, .08f);
+            float Box(Vector2 p, Vector2 center, Vector2 half, float radius)
+            {
+                var q = new Vector2(Mathf.Abs(p.x - center.x), Mathf.Abs(p.y - center.y)) - half + new Vector2(radius, radius);
+                return new Vector2(Mathf.Max(q.x, 0f), Mathf.Max(q.y, 0f)).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0f) - radius;
+            }
+            var pixels = new Color[width * height];
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    var p = new Vector2((x + .5f) / scale, (y + .5f) / scale);
+                    var arc = p - new Vector2(6f, 8.2f);
+                    float shackle = Mathf.Max(Mathf.Abs(arc.magnitude - 3.2f) - .8f, -arc.y);
+                    shackle = Mathf.Min(shackle, Mathf.Min(Box(p, new Vector2(2.8f, 7.6f), new Vector2(.8f, .7f), 0f), Box(p, new Vector2(9.2f, 7.6f), new Vector2(.8f, .7f), 0f)));
+                    float shape = Mathf.Min(Box(p, new Vector2(6f, 4.6f), new Vector2(5f, 3.6f), 1.2f), shackle);
+                    float keyhole = Mathf.Min((p - new Vector2(6f, 5.2f)).magnitude - 1.1f, Box(p, new Vector2(6f, 3.6f), new Vector2(.45f, 1.3f), 0f));
+                    float body = Mathf.Clamp01(.5f - Mathf.Max(shape, -keyhole) * scale);
+                    float edge = Mathf.Clamp01(.5f - (shape - .7f) * scale);
+                    var color = Color.Lerp(outline, fill, edge > 0f ? body / edge : 0f);
+                    color.a = edge * (body > 0f ? 1f : .85f);
+                    pixels[y * width + x] = color;
+                }
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            return Sprite.Create(texture, new Rect(0f, 0f, width, height), new Vector2(.5f, .5f), 100f);
         }
 
         private static Color SlotColor(Graphic border, ConfigEntry<Color> color) =>
