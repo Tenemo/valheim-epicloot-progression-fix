@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace EpicLootProgressionFix
 {
-    // The game rolls a Forge of Potential refinement on the client from a seed it derives from the character's name and keeps
+    // The game rolls a Forge of Potential refinement on the client from a seed it derives from the character's creation date and keeps
     // in the character file, so every coming result can be read in advance. A client on a server asks the server instead when
     // the crafting timer ends, and the server draws the roll with a cryptographic generator. A roll stays the account's for
     // that item and quality until a refinement uses it, so cancelling or asking again never draws a new one, and every roll

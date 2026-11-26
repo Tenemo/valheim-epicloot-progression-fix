@@ -17,6 +17,7 @@ namespace EpicLootProgressionFix
             { "AxeFlint", "Upgrader0Weapon" },
             { "AxeBronze", "Upgrader1Weapon" },
             { "AxeIron", "Upgrader2Weapon" },
+            { "PickaxeBlackMetal", "Upgrader4Weapon" },
             { "BowDraugrFang", "Upgrader3Weapon" },
             { "Cultivator", "Upgrader1Weapon" },
             { "Scythe", "Upgrader3Weapon" },
